@@ -26,7 +26,7 @@
 | 大数据不进消息体 | brpc 官方：大 blob 走 attachment；protobuf 官方：单消息不建议超几十 MB | 4MB 块走 attachment | 无差异 |
 | ⚠️ **proto2 语法 vs proto3** | Google 现行默认 proto3；官方 Style Guide 明言 **required 字段已被弃用（never use required）**——字段语义变更时 required 是兼容性灾难 | 当前文档用 proto2 语法（required/optional） | **这是本项目与"现代标准做法"最大的偏离点**。理由：brpc 官方示例大量使用 proto2 + required/optional（brpc 对 proto2 兼容成熟）。两个选项：①跟 brpc 示例保持 proto2（学习材料多、与框架一致）；②改 proto3（singular 字段默认 optional 语义 + optional 关键字显式表达）。**建议②**，更靠近现代标准，brpc 完全支持 proto3。待定夺 |
 | 枚举有零值 | protobuf 规范：枚举第一个值必须为 0，作默认值 | CompressLevel{SHALLOW=0}, CompressResult{OK=0} | 无差异 |
-| 服务定义拆分粒度 | 按"调用方向 + 目标方"拆 service | MasterService / RegistryService / CompressService 三个 | 无差异；每条 RPC 通道一个 service，master/server 职责边界清晰 |
+| ~~服务定义拆分粒度~~（已被第5课反馈推翻） | 按"调用方向 + 目标方"拆 service | ~~MasterService / RegistryService / CompressService 三个~~ → 第5课反馈后：MasterService（GetWorkersInfo + Heartbeat 两方法）/ CompressService 两个 | 原决策认为"两 service 各挂一方法"边界清晰；导师评审指出无隔离收益，合并后桩/注册/限流路径只此一条。历史决策保留备查 |
 
 ## C. C++ 类 / 线程层
 

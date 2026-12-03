@@ -503,10 +503,12 @@ message WorkersInfoResponse {
 
 service MasterService {
     rpc GetWorkersInfo(WorkersInfoRequest) returns (WorkersInfoResponse);
+    rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);   // 定义见 6.1.2
 }
 ```
 
 > 选点说明：master 返回全量健康列表，client 随机自选；负载字段仅为策略演进保留。
+> 第5课反馈：原 MasterService 与 RegistryService 两个 service 各挂一个方法没有隔离收益，合并为单一 MasterService（桩/注册/限流路径只此一条）。
 
 #### 6.1.2 服务实例向 master 上报心跳
 
@@ -526,12 +528,10 @@ message HeartbeatResponse {
     int32 beat_interval_ms = 3;
 }
 
-service RegistryService {
-    rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
-}
 ```
 
 > 注册说明：实例启动后立即发送本次心跳即完成注册；master 侧未见过的 `server_id` 视为注册。
+> Heartbeat 挂在 MasterService 下（第5课反馈，两 service 合并，见 6.1.1）。
 
 #### 6.1.3 客户端向服务实例发起压缩
 
@@ -743,15 +743,14 @@ public:
 // RPC 经内部接口 IRpcAdapter（测试注入 FakeRpc）。
 
 // ===== compress_master =====
-class ServerRegistry {       // 注册表（内存态，不持久化）
+// 第5课反馈：ServerRegistry 与 DeathScanner 合并为 ServerManager（判死"事实"与"时机"同驻一处）；
+// 查询改快照语义——锁内整体拷贝（线性化点）、锁外过滤转换，写者（心跳 upsert）不再被 O(n) 扫描堵在锁外。
+class ServerManager {        // 注册表（内存态，不持久化）+ 判死扫描线程
 public:
-    void Upsert(const WorkerInfo& w);    // 注册=首次心跳 upsert
-    std::vector<WorkerInfo> HealthyWorkers(); // 返回注册表全量（TTL 谓词双保险，见 3.2.3）；选点式筛选/排序不在此层
-};
-
-class DeathScanner {         // 判死扫描线程
-public:
-    void Run();                          // 周期 1~2s 本地遍历时间戳，超判死阈值剔除（= 心跳间隔 × 倍数，当前 4×5s=20s，见 3.2）；不发 RPC
+    void Upsert(const WorkerInfo& w);       // 注册=首次心跳 upsert
+    std::vector<WorkerInfo> GetLiveWorkers(now, ttl); // 快照式返回注册表全量（TTL 谓词双保险，见 3.2.3）；选点式筛选/排序不在此层
+    void Start();                           // 起判死扫描线程：周期 1~2s 本地遍历时间戳，超判死阈值剔除（= 心跳间隔 × 倍数，当前 4×5s=20s，见 3.2）；不发 RPC
+    void Stop();                            // 唤醒等待并 join
 };
 
 // ===== compress_server =====
