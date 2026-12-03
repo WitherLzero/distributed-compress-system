@@ -28,6 +28,9 @@ struct Options {
                                   // （std::thread::hardware_concurrency，下限 1）。
                                   // 压缩为 CPU 密集，与核数对齐；联调/测试显式指定固定值
   int server_queue_capacity = 32; // 有界排队缓冲；容量+线程=系统容量上限（§5.5 背压）
+  int max_task_age_ms = 10000;    // 出队超龄阈值（§5.5，第5课反馈 E9）：任务入队到出队
+                                  // 超龄直接 FAILED 不压（client 早已超时，压完也是浪费）。
+                                  // 默认 10s ≈ 2× LZMA 单任务时长；联调期标定（issue 06 / §5.6）
 };
 
 }  // namespace compress

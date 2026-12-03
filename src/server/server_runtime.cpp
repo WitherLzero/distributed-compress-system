@@ -18,7 +18,8 @@ ServerRuntime::ServerRuntime(Options options)
                 ? static_cast<std::size_t>(options_.server_worker_count)
                 : static_cast<std::size_t>(
                       std::max(1u, std::thread::hardware_concurrency())),
-            static_cast<std::size_t>(options_.server_queue_capacity)),
+            static_cast<std::size_t>(options_.server_queue_capacity),
+            static_cast<std::int64_t>(options_.max_task_age_ms)),
       compress_svc_(pool_) {}
 
 ServerRuntime::~ServerRuntime() { Stop(); }

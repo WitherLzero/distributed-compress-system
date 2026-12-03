@@ -37,7 +37,7 @@ class MasterFlowTest : public ::testing::Test {
 
 // 1) 注册即出现：首报心跳 = 注册，查询返回该实例且字段随心跳上报
 TEST_F(MasterFlowTest, RegisterThenAppearsInWorkersInfo) {
-  system::RegistryService_Stub reg_stub(&channel_);
+  system::MasterService_Stub reg_stub(&channel_);
   brpc::Controller c1;
   system::HeartbeatRequest hb;
   hb.set_server_id("srv-1");
@@ -67,7 +67,7 @@ TEST_F(MasterFlowTest, RegisterThenAppearsInWorkersInfo) {
 
 // 2) 同址心跳刷新不重复：条目数不变，负载字段取最新上报
 TEST_F(MasterFlowTest, HeartbeatRefreshesNotDuplicates) {
-  system::RegistryService_Stub reg_stub(&channel_);
+  system::MasterService_Stub reg_stub(&channel_);
   system::MasterService_Stub master_stub(&channel_);
   for (int ql : {3, 7}) {
     brpc::Controller c;
@@ -91,7 +91,7 @@ TEST_F(MasterFlowTest, HeartbeatRefreshesNotDuplicates) {
 
 // 3) TTL 内消失：时间快进超过判死阈值，该实例从查询结果消失（即使扫描线程未摘除）
 TEST_F(MasterFlowTest, WorkerVanishesAfterTtl) {
-  system::RegistryService_Stub reg_stub(&channel_);
+  system::MasterService_Stub reg_stub(&channel_);
   brpc::Controller c1;
   system::HeartbeatRequest hb;
   hb.set_server_id("srv-1");

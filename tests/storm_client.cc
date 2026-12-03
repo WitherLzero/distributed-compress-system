@@ -57,7 +57,7 @@ void* RunInstance(void* arg) {
     w->st->fail.fetch_add(1);
     return nullptr;
   }
-  compress::system::RegistryService_Stub stub(&ch);
+  compress::system::MasterService_Stub stub(&ch);
 
   int64_t interval_ms = 1000;
   // 错相：把 N 个实例的首跳均匀摊到一个周期内；--burst 时全部 t=0 齐发

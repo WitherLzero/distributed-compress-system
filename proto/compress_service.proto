@@ -35,10 +35,6 @@ message WorkersInfoResponse {
     repeated WorkerInfo workers = 2;
 }
 
-service MasterService {
-    rpc GetWorkersInfo(WorkersInfoRequest) returns (WorkersInfoResponse);
-}
-
 // ---- 6.1.2 服务实例向 master 上报心跳（首报即注册） ----
 message HeartbeatRequest {
     MsgHeader header       = 1;
@@ -55,7 +51,10 @@ message HeartbeatResponse {
     int32     beat_interval_ms = 3;
 }
 
-service RegistryService {
+// 第5课反馈 A：原 MasterService 与 RegistryService 合并为单一 service——
+// 两个 service 各挂一个方法没有隔离收益，合并后桩/注册/限流路径只此一条。
+service MasterService {
+    rpc GetWorkersInfo(WorkersInfoRequest) returns (WorkersInfoResponse);
     rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
 }
 

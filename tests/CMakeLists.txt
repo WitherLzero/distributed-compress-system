@@ -21,20 +21,14 @@ add_executable(atomic_replacer_test atomic_replacer_test.cc)
 target_link_libraries(atomic_replacer_test PRIVATE compress_meta GTest::gtest GTest::gtest_main)
 add_test(NAME atomic_replacer COMMAND atomic_replacer_test)
 
-# CP1：ServerRegistry 纯逻辑（四态流转 + 并发不变量）。
+# CP1：ServerManager 纯逻辑（四态流转 + 快照语义 + 并发不变量 + 判死扫描线程）。
 # 注：本 target 经 bvar 链接 BRPC，TSAN 对链接 BRPC 的目标无判别力（票 05 欠账节），
 # TSAN 验证仅适用于不链 BRPC 的纯 std 构建。
-add_executable(server_registry_test server_registry_test.cc
-    ../src/master/server_registry.cpp)
-target_include_directories(server_registry_test PRIVATE ../src/master)
-target_link_libraries(server_registry_test PRIVATE BRPC::brpc GTest::gtest GTest::gtest_main Threads::Threads)
-add_test(NAME server_registry COMMAND server_registry_test)
-
-add_executable(death_scanner_test death_scanner_test.cc
-    ../src/master/server_registry.cpp ../src/master/death_scanner.cpp)
-target_include_directories(death_scanner_test PRIVATE ../src/master)
-target_link_libraries(death_scanner_test PRIVATE BRPC::brpc GTest::gtest GTest::gtest_main Threads::Threads)
-add_test(NAME death_scanner COMMAND death_scanner_test)
+add_executable(server_manager_test server_manager_test.cc
+    ../src/master/server_manager.cpp)
+target_include_directories(server_manager_test PRIVATE ../src/master)
+target_link_libraries(server_manager_test PRIVATE BRPC::brpc GTest::gtest GTest::gtest_main Threads::Threads)
+add_test(NAME server_manager COMMAND server_manager_test)
 
 # CP3：BRPC 服务端填肉——端到端列表流转（注册→出现→刷新→TTL 消失）
 add_executable(master_smoke_test master_smoke_test.cc)

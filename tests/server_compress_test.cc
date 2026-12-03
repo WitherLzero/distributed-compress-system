@@ -40,8 +40,9 @@ std::string MakePayload(std::size_t bytes, bool incompressible) {
 class ServerCompressTest : public ::testing::Test {
  protected:
   // worker 数与队列容量由用例决定，SetUp 不配服务，按需启动
-  void StartService(std::size_t worker_count, std::size_t queue_capacity) {
-    pool_ = std::make_unique<WorkerPool>(worker_count, queue_capacity);
+  void StartService(std::size_t worker_count, std::size_t queue_capacity,
+                    std::int64_t max_task_age_ms = 60000) {
+    pool_ = std::make_unique<WorkerPool>(worker_count, queue_capacity, max_task_age_ms);
     service_ = std::make_unique<CompressServiceImpl>(*pool_);
     ASSERT_EQ(server_.AddService(service_.get(), brpc::SERVER_DOESNT_OWN_SERVICE), 0);
     ASSERT_EQ(server_.Start(0, nullptr), 0);
@@ -165,16 +166,68 @@ TEST_F(ServerCompressTest, QueueFullRejectedWithElimit) {
 // 5) TryPush 三分态（池级直测）：满=kFull→ELIMIT；停机=kClosed→ELOGOFF（§5.5 区分）
 TEST(WorkerPoolEnqueueTest, TryPushReportsFullAndClosedDistinctly) {
   {  // 容量 0：入队即满
-    WorkerPool full_pool(0, 0);
+    WorkerPool full_pool(0, 0, 60000);
     auto t = std::make_unique<RpcCompressTask>();
     EXPECT_EQ(full_pool.TryPush(std::move(t)), WorkerPool::EnqueueResult::kFull);
   }
   {  // 已停机：空池也拒，且与满不同码
-    WorkerPool closed_pool(0, 4);
+    WorkerPool closed_pool(0, 4, 60000);
     closed_pool.Stop();
     auto t = std::make_unique<RpcCompressTask>();
     EXPECT_EQ(closed_pool.TryPush(std::move(t)), WorkerPool::EnqueueResult::kClosed);
   }
+}
+
+// 6) 出队超龄跳过（第5课反馈 E9）：worker 被长任务占住，队列里的任务出队时年龄
+//    已超阈值——直接 FAILED 不压（client 早已超时，压完也是浪费 CPU）。
+TEST_F(ServerCompressTest, ExpiredTaskSkippedAfterDequeue) {
+  StartService(1, 1, /*max_task_age_ms=*/50);
+  const std::string slow = MakePayload(4u << 20, true);  // 深压秒级，占住 worker
+
+  brpc::Controller c1;
+  CompressResponse r1;
+  std::thread t1([&] { Call(&c1, CompressLevel::kDeep, slow, &r1); });
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));  // R1 已出队进压缩
+
+  brpc::Controller c2;
+  CompressResponse r2;
+  std::thread t2([&] { Call(&c2, CompressLevel::kShallow, MakePayload(64, false), &r2); });
+  t2.join();  // R2 排在 R1 之后，出队时年龄 ≫ 50ms
+
+  EXPECT_FALSE(c2.Failed()) << c2.ErrorText();  // RPC 链路正常
+  EXPECT_EQ(r2.result(), system::FAILED);        // 业务失败（与压缩失败同形态）
+  EXPECT_NE(r2.err_msg().find("expired"), std::string::npos) << r2.err_msg();
+  t1.join();
+  EXPECT_FALSE(c1.Failed()) << c1.ErrorText();
+  EXPECT_EQ(r1.result(), system::OK);  // 占位的长任务本身正常完成
+}
+
+// 7) 停止后出队快速失败（第5课反馈 E10）：Stop 置位后出队的任务不再进压缩——
+//    排干语义从「压完存量」收窄为「在压的压完、未压的快败」。
+//    注意线上行为：server 侧 SetFailed(ELOGOFF) 触发 brpc IsCloseConnection，
+//    直接关连接不回包，client 看到的是连接级失败 EHOSTDOWN（与入队拒绝同形态）。
+TEST_F(ServerCompressTest, StoppedDequeueFailsFastWithElogoff) {
+  StartService(1, 1);
+  const std::string slow = MakePayload(4u << 20, true);
+
+  brpc::Controller c1;
+  CompressResponse r1;
+  std::thread t1([&] { Call(&c1, CompressLevel::kDeep, slow, &r1); });
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));  // R1 已出队进压缩
+
+  brpc::Controller c2;
+  CompressResponse r2;
+  std::thread t2([&] { Call(&c2, CompressLevel::kShallow, MakePayload(64, false), &r2); });
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));  // R2 已入队
+
+  pool_->Stop();  // R1 压完（已进压缩），R2 出队即 ELOGOFF 快败
+  t1.join();
+  t2.join();
+
+  EXPECT_FALSE(c1.Failed()) << c1.ErrorText();
+  EXPECT_EQ(r1.result(), system::OK);
+  EXPECT_TRUE(c2.Failed());  // 连接级快败：连接被关，无业务应答
+  EXPECT_EQ(c2.ErrorCode(), EHOSTDOWN);  // brpc ELOGOFF 的客户端可见形态（见上注释）
 }
 
 TEST_F(ServerCompressTest, StopFailsQueuedTasksWithoutHanging) {
