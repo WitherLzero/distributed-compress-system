@@ -27,7 +27,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** completed（2026-12-03：A–F 组 + E 组出队两道闸全落地，12/12 ctest 全绿；代码 commit 03d42d8 @ feat/week5-client-and-integration）
+**Status:** completed（2026-12-03：A–F 组 + E 组出队两道闸全落地，12/12 ctest 全绿；代码 commit 662bbbb @ feat/week5-client-and-integration）
 
 - [x] 两个 service 合并为一个 master service，BRPC 注册与 `MaxConcurrencyOf` 时序契约（AddService 后、Start 前）保持合规
 - [x] 改名批完成且全仓无旧名残留（endpoint→**server_id**（见偏差注记）/ ServerRegistry→ServerManager / HealthyWorkers→GetLiveWorkers；proto 与 C++ 一致）
@@ -49,4 +49,4 @@
   - **E10 停止闸**：WorkerPool 加 `stopping_` 原子标志（与锁内 closed_ 分工：closed_ 守入队闸、stopping_ 守出队闸），Stop 先置位；出队判到停止中即 SetFailed(ELOGOFF) 快败——排干语义从「压完存量」收窄为「在压的压完、未压的快败」，用户已确认，设计文档 §3.3.3/§3.3.4/§5.2 已同步。
   - **发现注记（ELOGOFF 线上行为）**：brpc 对 server 侧 SetFailed(ELOGOFF) 走 IsCloseConnection 路径——直接关连接不回包，client 实际观测为连接级 EHOSTDOWN(112) 而非 2003（与既有入队拒绝 kClosed 路径同形态）。语义等价（连接级失败→client 退避改投+实例降权），设计文档 §5.5 已加注。
   - 新增用例 2 个（server_compress_test 7 用例全绿）：时序模板复用 QueueFull 用例的 1 worker+1 容量+4MB 随机深压占位+100ms 对齐 sleeps。
-  - **收尾**：代码 commit `03d42d8`（26 files, +590/-510）于 feat/week5-client-and-integration；文档同步随 main 的 docs 提交。
+  - **收尾**：代码 commit `662bbbb`（26 files, +590/-510，rebase 后）于 feat/week5-client-and-integration；文档同步随 main 的 f4b39ee。
