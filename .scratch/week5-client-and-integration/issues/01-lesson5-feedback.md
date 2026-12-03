@@ -27,14 +27,14 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** in-progress
+**Status:** completed（2026-12-03：A–F 组 + E 组出队两道闸全落地，12/12 ctest 全绿；代码 commit 03d42d8 @ feat/week5-client-and-integration）
 
 - [x] 两个 service 合并为一个 master service，BRPC 注册与 `MaxConcurrencyOf` 时序契约（AddService 后、Start 前）保持合规
 - [x] 改名批完成且全仓无旧名残留（endpoint→**server_id**（见偏差注记）/ ServerRegistry→ServerManager / HealthyWorkers→GetLiveWorkers；proto 与 C++ 一致）
 - [x] GetLiveWorkers 与 RemoveExpired 锁纪律改造落地，代码注释写明"锁内仅拷贝"契约；RemoveExpired 两阶段含锁内复核（TOCTOU 补丁）
 - [x] alive_size 改为导出时计算（bvar PassiveStatus，导出回调现算），Upsert/Remove 路径不再有点击更新；upsert_total 保留 Adder（真累加量）
 - [x] DeathScanner 并入 ServerManager，停止/退出语义不变（Stop 可打断、优雅退出用例不回退）；原 scanner 用例迁入 server_manager_test，物理摘除断言改用大 ttl 观测绕过惰性过滤
-- [ ] server 出队后超时判断 + 进压缩前停止再判，各有单测（构造过期请求不压直接返回；stop 后出队任务不进压缩）——**用户指示 E 组本轮不做**
+- [x] server 出队后超时判断 + 进压缩前停止再判，各有单测（ExpiredTaskSkippedAfterDequeue：50ms 阈值出队超龄 FAILED 不压；StoppedDequeueFailsFastWithElogoff：stop 后出队任务连接级快败、在压任务压完正常返回）
 - [x] 设计文档 §3.2/§6.1 与 decision-basis 同步完成（GLOSSARY 无旧名引用，无需改）
 - [x] `ctest` 全绿（12/12）
 
@@ -44,3 +44,9 @@
   - **偏差注记 1（命名）**：反馈转述的 `instance_id` 未采用——课上批注原文「改名：serverid」且 proto 字段本就叫 `server_id`，为全栈统一一名，结构体字段定为 `server_id`。
   - **偏差注记 2（metric 文件）**：未建独立 metric 文件——`alive_size` 改 `bvar::PassiveStatus` 导出时现算后只剩两行声明，集中文件收益不抵跳转成本；反馈中"集中管理"为"如需保留打点"的可选项。
   - **测试债**：TSAN 对 bthread 协程无判别力（W4 票 05 欠账），并发用例仅 std 线程层有效，BRPC 链路并发验证仍靠压测+锁纪律审查。
+- 2026-12-03（二）：E 组落地完成，分支 feat/week5-client-and-integration，ctest 12/12 绿。
+  - **E9 超龄闸**：任务入队时 handler 打 steady_clock 时间戳（RpcCompressTask.enqueue_ms），worker 出队先判年龄——超 `--max_task_age_ms`（Options 默认 10000≈2× 深压单任务时长，联调标定）直接回业务 FAILED + err_msg="task expired in queue"，不进压缩。阈值来源取 server 本地 flag（不改 proto、不信 client 时钟），用户已确认。
+  - **E10 停止闸**：WorkerPool 加 `stopping_` 原子标志（与锁内 closed_ 分工：closed_ 守入队闸、stopping_ 守出队闸），Stop 先置位；出队判到停止中即 SetFailed(ELOGOFF) 快败——排干语义从「压完存量」收窄为「在压的压完、未压的快败」，用户已确认，设计文档 §3.3.3/§3.3.4/§5.2 已同步。
+  - **发现注记（ELOGOFF 线上行为）**：brpc 对 server 侧 SetFailed(ELOGOFF) 走 IsCloseConnection 路径——直接关连接不回包，client 实际观测为连接级 EHOSTDOWN(112) 而非 2003（与既有入队拒绝 kClosed 路径同形态）。语义等价（连接级失败→client 退避改投+实例降权），设计文档 §5.5 已加注。
+  - 新增用例 2 个（server_compress_test 7 用例全绿）：时序模板复用 QueueFull 用例的 1 worker+1 容量+4MB 随机深压占位+100ms 对齐 sleeps。
+  - **收尾**：代码 commit `03d42d8`（26 files, +590/-510）于 feat/week5-client-and-integration；文档同步随 main 的 docs 提交。
