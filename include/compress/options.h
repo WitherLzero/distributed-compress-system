@@ -16,6 +16,20 @@ struct Options {
                                    // 启动清扫 + 原子替换均发生在 client 侧（§3.1.4）；server
                                    // 不落盘，不消费本字段。
                                    // 须与目标文件同卷（st_dev 校验，跨卷 Open 即拒绝）
+
+  // client 实例发现（票 02）：列表同步周期。收敛时延 = master 判死 TTL + 扫描周期 + 本周期，
+  // 被 TTL(20s) 主导，周期再小收益淹没；master 侧 QPS = N_client / 周期，
+  // 千级 client / 5s ≈ 200 QPS 单方法无压力（公式先于数字，MaxConcurrencyOf 先例）。
+  int list_sync_interval_sec = 5;
+  // client 稳定标识（datanode 身份）：GetWorkersInfo 携带；master 当前不消费（proto 前向
+  // 字段，为可观测性预留，理由见 §6.1.1）。
+  // 装配契约（reviewer Challenge-1 答疑）：只能由宿主在 Create(Options) 时注入其节点身份
+  // （存储集群节点 ID 或 ip:port）——宿主唯一知道自己是谁，.so 无从得知；不读配置文件
+  // （第二真相源），不自动填 hostname/pid（会把临时值洗成看似真实的值，比空更糟）。
+  // 空 = 宿主未装配的诚实 unknown，master 未来消费时必须容忍空。
+  // 唯一性预期：每 datanode 宿主唯一（一宿主一 datanode 一 .so 实例）。
+  std::string client_id;
+
   // 判死参数（§3.2：阈值按心跳周期倍数设定，扫描周期远小于阈值）
   int heartbeat_interval_sec = 5;  // server 心跳周期
   int death_ttl_sec = 20;          // 判死阈值 = 心跳间隔 × 4，容忍偶发丢失与抖动

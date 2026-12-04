@@ -19,5 +19,7 @@ add_custom_command(
 )
 
 add_library(compress_proto STATIC ${GEN_SRC} ${GEN_HDR})
+# compress_client 为 SHARED 库（票 02 CP2 起链入 pb）：静态库进动态库需 PIC
+set_target_properties(compress_proto PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(compress_proto PUBLIC ${GEN_DIR})
 target_link_libraries(compress_proto PUBLIC protobuf::libprotobuf)

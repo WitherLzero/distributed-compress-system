@@ -21,6 +21,11 @@ add_executable(server_list_cache_test server_list_cache_test.cc)
 target_link_libraries(server_list_cache_test PRIVATE compress_api GTest::gtest GTest::gtest_main Threads::Threads)
 add_test(NAME server_list_cache COMMAND server_list_cache_test)
 
+# 票 02 CP2：列表同步线程对进程内真 master（收敛/空采纳/沿用/收缩/重启恢复/线程循环）
+add_executable(server_list_syncer_test server_list_syncer_test.cc)
+target_link_libraries(server_list_syncer_test PRIVATE compress_client master_core GTest::gtest GTest::gtest_main)
+add_test(NAME server_list_syncer COMMAND server_list_syncer_test)
+
 add_executable(atomic_replacer_test atomic_replacer_test.cc)
 target_link_libraries(atomic_replacer_test PRIVATE compress_meta GTest::gtest GTest::gtest_main)
 add_test(NAME atomic_replacer COMMAND atomic_replacer_test)

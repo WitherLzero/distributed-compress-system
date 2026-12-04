@@ -17,6 +17,9 @@ message MsgHeader {
 // ---- 6.1.1 客户端向 master 查询可用实例 ----
 message WorkersInfoRequest {
     MsgHeader header   = 1;
+    // 调用方稳定标识（datanode 身份）。当前 master 不消费，属前向字段：client 以 .so
+    // 嵌入 datanode 宿主、发布窗口长，协议字段先行携带代价近零，事后补字段需等全量
+    // client 升级；为 master 侧可观测性（按 client 审计、异常调用方限流）预留（票 02 CP2）。
     string    client_id = 2;
 }
 

@@ -512,6 +512,11 @@ service MasterService {
 }
 ```
 
+请求中的 `client_id` 为调用方稳定标识（datanode 身份），当前 master 侧不消费，属前向字段。装配契约：由宿主在 Create(Options) 时注入其节点身份（每 datanode 宿主唯一）；空值 = 宿主未装配的诚实 unknown，未来消费侧必须容忍空——.so 侧不读配置、不自动填 hostname/pid（临时值比空值更糟）。
+保留理由：client 以动态库形态嵌入 datanode 宿主、随宿主发布列车上线，协议字段先行携带的
+代价近零，而事后补字段需等待全量 client 升级；master 侧可观测性（按 client 的访问审计、
+异常调用方限流）落地时即可直接消费存量数据（票 02 CP2 决策）。
+
 > 选点说明：master 返回全量健康列表，client 随机自选；负载字段仅为策略演进保留。
 > 第5课反馈：原 MasterService 与 RegistryService 两个 service 各挂一个方法没有隔离收益，合并为单一 MasterService（桩/注册/限流路径只此一条）。
 

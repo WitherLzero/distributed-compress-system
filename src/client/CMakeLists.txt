@@ -9,4 +9,6 @@ add_library(compress_client SHARED
     remote_file_accessor.cpp
     server_list_syncer.cpp
 )
-target_link_libraries(compress_client PUBLIC compress_api)   # header-only 公共头的 include 传染
+# header-only 公共头的 include 传染；syncer 头含 brpc/channel.h、std::thread → brpc/Threads 随 PUBLIC 传染
+target_link_libraries(compress_client PUBLIC compress_api BRPC::brpc Threads::Threads)
+target_link_libraries(compress_client PRIVATE compress_proto)   # pb 类型只出现在 .cpp（防腐层内侧）
