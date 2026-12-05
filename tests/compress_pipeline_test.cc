@@ -1,0 +1,185 @@
+// compress_pipeline_test —— 票 03 CP1：单块压缩管线端到端（浅压）。
+// in-process 真 server（WorkerPool + CompressServiceImpl，真 codec）+ tmp 目录 mock 存储；
+// 管线经 BrpcRpcAdapter 走真 RPC（attachment 传数据）。覆盖验收 ①②③：
+//   1) 冷块经完整管线被压缩替换，文件头解析正确（16B 条目、compressed_offset 随机定位可读）
+//   2) round-trip：压缩产物经 codec 解压与原数据字节一致
+//   3) 膨胀块不回写，原数据保持不动（§5.4）；附：空缓存选点返回错误不崩溃
+#include <gtest/gtest.h>
+#include <brpc/server.h>
+
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "compress/block_meta_view.h"
+#include "compress/brpc_rpc_adapter.h"
+#include "compress/codec.h"
+#include "compress/compress_pipeline.h"
+#include "compress/compressed_file_header.h"
+#include "compress/remote_file_accessor.h"
+#include "compress/server_list_cache.h"
+#include "compress_service_impl.h"
+#include "worker_pool.h"
+
+namespace {
+
+using namespace compress;
+
+std::string MakeCompressible(std::size_t bytes) {
+  std::string s(bytes, '\0');
+  for (std::size_t i = 0; i < bytes; ++i) s[i] = static_cast<char>('a' + i % 26);
+  return s;
+}
+
+std::string MakeIncompressible(std::size_t bytes) {
+  std::string s(bytes, '\0');
+  std::mt19937 rng(42);
+  for (auto& ch : s) ch = static_cast<char>(rng() & 0xff);
+  return s;
+}
+
+std::string ReadFileBytes(const std::string& path) {
+  std::ifstream in(path, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+class CompressPipelineTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    dir_ = std::filesystem::temp_directory_path() /
+           ("pipeline_test_" + std::to_string(::getpid()) + "_" + std::to_string(counter_++));
+    std::filesystem::create_directories(dir_);
+    pool_ = std::make_unique<WorkerPool>(2, 64, 60000);
+    service_ = std::make_unique<CompressServiceImpl>(*pool_);
+    ASSERT_EQ(server_.AddService(service_.get(), brpc::SERVER_DOESNT_OWN_SERVICE), 0);
+    ASSERT_EQ(server_.Start(0, nullptr), 0);
+    port_ = server_.listen_address().port;
+  }
+
+  void TearDown() override {
+    pool_->Stop();
+    server_.Stop(0);
+    server_.Join();
+    std::filesystem::remove_all(dir_);
+  }
+
+  std::string WriteBlock(const std::string& name, const std::string& content) {
+    const std::string path = (dir_ / name).string();
+    std::ofstream out(path, std::ios::binary);
+    out.write(content.data(), static_cast<std::streamsize>(content.size()));
+    return path;
+  }
+
+  CompressPipeline::Deps MakeDeps(ServerListCache* cache, BlockMetaView* meta) {
+    CompressPipeline::Deps deps;
+    deps.cache = cache;
+    deps.rpc = &adapter_;
+    deps.files = &files_;
+    deps.meta = meta;
+    deps.min_saving_ratio = 0.10;
+    return deps;
+  }
+
+  void FillCache(ServerListCache* cache) {
+    cache->Replace({ServerEndpoint{"srv-1", "127.0.0.1", static_cast<std::uint32_t>(port_)}});
+  }
+
+  static std::string DecompressSlice(ICodec* codec, const char* data, std::size_t len,
+                                     std::size_t origin_len) {
+    std::vector<std::uint8_t> out(origin_len);
+    std::size_t out_len = 0;
+    EXPECT_EQ(codec->Decompress(reinterpret_cast<const std::uint8_t*>(data), len, out.data(),
+                                out.size(), &out_len),
+              CompressErr::kOk);
+    EXPECT_EQ(out_len, origin_len);
+    return std::string(reinterpret_cast<const char*>(out.data()), out_len);
+  }
+
+  std::filesystem::path dir_;
+  int port_ = 0;
+  std::unique_ptr<WorkerPool> pool_;
+  std::unique_ptr<CompressServiceImpl> service_;
+  brpc::Server server_;
+  BrpcRpcAdapter adapter_{15000};
+  RemoteFileAccessor files_;
+  inline static int counter_ = 0;
+};
+
+// ①②：8MB 可压冷块（2 切片）经完整管线被压缩替换；文件头解析正确、
+// compressed_offset 随机定位可读、逐切片解压与原数据字节一致
+TEST_F(CompressPipelineTest, ShallowEndToEndReplacesBlock) {
+  const std::string origin = MakeCompressible(8u << 20);
+  const std::string path = WriteBlock("blk-0001", origin);
+  ServerListCache cache;
+  FillCache(&cache);
+  BlockMetaView meta;
+  CompressPipeline pipe(MakeDeps(&cache, &meta));
+
+  ASSERT_EQ(pipe.ProcessOne(path), CompressPipeline::Result::kReplaced);
+
+  const std::string now = ReadFileBytes(path);
+  ASSERT_GE(now.size(), kFixedHeaderSize);
+  ASSERT_TRUE(LooksCompressed(reinterpret_cast<const std::uint8_t*>(now.data())));
+
+  FileHeader header{};
+  std::vector<SliceEntry> entries;
+  ASSERT_EQ(ParseHeader(reinterpret_cast<const std::uint8_t*>(now.data()), now.size(), &header,
+                        &entries),
+            CompressErr::kOk);
+  EXPECT_EQ(header.algorithm, 0);  // LZ4 浅压
+  EXPECT_EQ(header.slice_count, 2u);
+  EXPECT_EQ(header.origin_block_size, origin.size());
+  ASSERT_EQ(entries.size(), 2u);
+  // ADR-0006 布局：条目 0 偏移 = 数据区起点，条目链恒等式成立
+  EXPECT_EQ(entries[0].compressed_offset, DataRegionOffset(2));
+  EXPECT_EQ(ValidateEntryChain(entries), CompressErr::kOk);
+  EXPECT_EQ(now.size(), DataRegionOffset(2) + header.compressed_len);
+
+  // 随机定位可读：按条目 1 的 compressed_offset 直接 pread 第二切片并解压
+  auto codec = CodecFactory::Create(CompressLevel::kShallow);
+  ASSERT_NE(codec, nullptr);
+  const std::string slice1 =
+      DecompressSlice(codec.get(), now.data() + entries[1].compressed_offset,
+                      entries[1].compressed_len, 4u << 20);
+  EXPECT_EQ(slice1, origin.substr(4u << 20));
+
+  // round-trip：两切片拼接还原整块
+  const std::string slice0 =
+      DecompressSlice(codec.get(), now.data() + entries[0].compressed_offset,
+                      entries[0].compressed_len, 4u << 20);
+  EXPECT_EQ(slice0 + slice1, origin);
+}
+
+// ③：不可压缩数据（随机字节）膨胀 → 不回写，原数据保持不动
+TEST_F(CompressPipelineTest, IncompressibleKeepsOriginal) {
+  const std::string origin = MakeIncompressible(4u << 20);
+  const std::string path = WriteBlock("blk-0002", origin);
+  ServerListCache cache;
+  FillCache(&cache);
+  BlockMetaView meta;
+  CompressPipeline pipe(MakeDeps(&cache, &meta));
+
+  ASSERT_EQ(pipe.ProcessOne(path), CompressPipeline::Result::kNoGain);
+
+  const std::string now = ReadFileBytes(path);
+  EXPECT_EQ(now, origin);  // 字节级不动
+  EXPECT_FALSE(LooksCompressed(reinterpret_cast<const std::uint8_t*>(now.data())));
+}
+
+// 选点空缓存：返回错误不崩溃，块文件不动
+TEST_F(CompressPipelineTest, EmptyCacheReturnsNoServer) {
+  const std::string origin = MakeCompressible(1u << 20);
+  const std::string path = WriteBlock("blk-0003", origin);
+  ServerListCache cache;  // 空
+  BlockMetaView meta;
+  CompressPipeline pipe(MakeDeps(&cache, &meta));
+
+  ASSERT_EQ(pipe.ProcessOne(path), CompressPipeline::Result::kNoServer);
+  EXPECT_EQ(ReadFileBytes(path), origin);
+}
+
+}  // namespace

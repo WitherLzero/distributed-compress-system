@@ -50,6 +50,12 @@ target_include_directories(server_compress_test PRIVATE ../src/server)
 target_link_libraries(server_compress_test PRIVATE server_core GTest::gtest GTest::gtest_main)
 add_test(NAME server_compress COMMAND server_compress_test)
 
+# 票 03 CP1：单块压缩管线端到端（in-process 真 server + 真 codec + tmp 目录 mock 存储）
+add_executable(compress_pipeline_test compress_pipeline_test.cc)
+target_include_directories(compress_pipeline_test PRIVATE ../src/server)
+target_link_libraries(compress_pipeline_test PRIVATE compress_client server_core GTest::gtest GTest::gtest_main)
+add_test(NAME compress_pipeline COMMAND compress_pipeline_test)
+
 # CP5：心跳客户端（真 master 服务端 + reporter 被测件）
 add_executable(heartbeat_reporter_test heartbeat_reporter_test.cc)
 target_include_directories(heartbeat_reporter_test PRIVATE ../src/server ../src/master)

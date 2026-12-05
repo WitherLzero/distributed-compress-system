@@ -743,10 +743,15 @@ public:
     void Close() noexcept;                 // 关入口、排干存量（优雅关闭协议，见 3.1.4）
 };
 
-class CompressExecutor {     // 压缩工作线程主体
+class CompressExecutor {     // 压缩工作线程主体（issue 04 接线程）
 public:
     void Run();                          // 取任务 → 内存缓存列表 random 选点 → IRpcAdapter → temp+rename 回写
     void OnRpcFail();                    // 退避后重选（复用已读缓冲区，见 5.3）
+};
+
+class CompressPipeline {     // 单块压缩管线（票 03 新增：纯逻辑无线程，Executor 只留线程薄壳）
+public:
+    Result ProcessOne(const std::string& block_path) noexcept; // 读一次→选点→逐切片RPC→收益校验→temp+读回校验→原子替换
 };
 // 注：读取路径解压流程收进 ClientCore::Read 与 read_path 实现，命中块时经 BlockMetaView
 // 递增版本号（压缩中途被读的取消机制，见 3.1.4）；算法编解码统一走 codec，不设独立类。

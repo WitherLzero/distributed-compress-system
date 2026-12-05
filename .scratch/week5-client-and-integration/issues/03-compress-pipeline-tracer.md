@@ -21,3 +21,13 @@
 - [ ] 启动 .tmp 清扫：构造残留后启动被清理
 - [ ] 全部对外接口异常内捕（注入 codec/RPC/IO 异常不向调用方抛出）
 - [ ] `ctest` 全绿，`-Wall -Wextra` 零警告
+
+## 设计挑战台账
+
+### CP1 Challenge-1（reviewer，硬发现）：noexcept 边界的分配失败策略
+- 问题：ProcessOne/CallCompress 标 noexcept 但内部有 string/vector/IOBuf 分配，bad_alloc 逃逸 = std::terminate。
+- 修法（a，§6.2.3 ①铁壳软心）：ProcessOne 外壳 try/catch(...)→新增 Result::kInternal；CallCompress 壳 catch→kOther；本体改名 ProcessOneImpl 可抛。CP3 异常注入测试补 bad_alloc 路径用例。
+
+### CP1 Challenge-2（reviewer，判断型）：stub 的 Middle Man 去留
+- 问题：CompressServiceRpcStub 是无行为传话筒，IRpcAdapter 接缝已取代其设计意图。
+- 结论（学员拍板）：删。管线直接持有 IRpcAdapter*；设计文档 §7.2 本就只写 IRpcAdapter（桩从未进文档），补登 CompressPipeline 类声明。
