@@ -49,17 +49,19 @@ CompressErr ReadAllFd(int fd, void* buf, std::size_t len, std::uint64_t offset) 
 
 }  // namespace
 
-CompressPipeline::Result CompressPipeline::ProcessOne(const std::string& block_path) noexcept {
+CompressPipeline::Result CompressPipeline::ProcessOne(const std::string& block_path,
+                                                      CompressLevel level) noexcept {
   // noexcept 边界铁壳软心（§6.2.3 ①）：Impl 内的 string/vector 分配可能抛 bad_alloc，
   // 外壳统一捕获转 kInternal，绝不 terminate
   try {
-    return ProcessOneImpl(block_path);
+    return ProcessOneImpl(block_path, level);
   } catch (...) {
     return Result::kInternal;
   }
 }
 
-CompressPipeline::Result CompressPipeline::ProcessOneImpl(const std::string& block_path) {
+CompressPipeline::Result CompressPipeline::ProcessOneImpl(const std::string& block_path,
+                                                          CompressLevel level) {
   // 1. 读原始数据一次留内存（§3.1.4：重试复用该 buffer，不得重读）
   std::uint64_t size = 0;
   if (deps_.files->FileSize(block_path, &size) != CompressErr::kOk) {
@@ -77,6 +79,48 @@ CompressPipeline::Result CompressPipeline::ProcessOneImpl(const std::string& blo
       return Result::kIoError;
     }
   }
+  // 1.5 深压前置（票 03 CP2）：块已是压缩格式时先本地解压还原原料——server 只接受
+  // 原始数据；已是目标格式的块短路返回（不重复压缩）
+  if (LooksCompressed(reinterpret_cast<const std::uint8_t*>(origin.data()))) {
+    FileHeader cur{};
+    std::vector<SliceEntry> cur_entries;
+    if (ParseHeader(reinterpret_cast<const std::uint8_t*>(origin.data()), origin.size(), &cur,
+                    &cur_entries) != CompressErr::kOk ||
+        ValidateEntryChain(cur_entries) != CompressErr::kOk) {
+      return Result::kIoError;  // 压缩块头部损坏：不碰，原样保留
+    }
+    if (cur.algorithm == static_cast<std::uint8_t>(level)) {
+      return Result::kNoGain;  // 已是目标格式
+    }
+    auto dec = CodecFactory::Create(static_cast<CompressLevel>(cur.algorithm));
+    if (dec == nullptr) {
+      return Result::kInternal;
+    }
+    // 顺序累加还原（reviewer CP2 Challenge-1）：不依赖全局 slice_size——切片按序连续
+    // 平铺是格式定义（ADR-0006），落点=前一片实际终点，长度由解码器报告，总量自洽校验兜底
+    std::string raw(cur.origin_block_size, '\0');
+    std::size_t woff = 0;
+    for (std::size_t i = 0; i < cur_entries.size(); ++i) {
+      if (woff >= raw.size()) {
+        return Result::kIoError;  // 条目链超出声明总原长：不碰
+      }
+      std::size_t got = 0;
+      if (dec->Decompress(reinterpret_cast<const std::uint8_t*>(origin.data()) +
+                              cur_entries[i].compressed_offset,
+                          cur_entries[i].compressed_len,
+                          reinterpret_cast<std::uint8_t*>(raw.data()) + woff, raw.size() - woff,
+                          &got) != CompressErr::kOk) {
+        return Result::kIoError;  // 解压还原失败：不碰原块
+      }
+      woff += got;
+    }
+    if (woff != raw.size()) {
+      return Result::kIoError;  // 还原总量与头部声明不符：不碰
+    }
+    origin = std::move(raw);
+    size = origin.size();
+  }
+
   const std::uint64_t version0 = deps_.meta->Version(block_path);
 
   // 2. 随机选点（缓存空 = master 未就绪/实例全灭，不崩溃）
@@ -98,7 +142,8 @@ CompressPipeline::Result CompressPipeline::ProcessOneImpl(const std::string& blo
     ::compress::system::CompressRequest req;
     req.set_data_id(block_path);
     req.set_origin_len(len);
-    req.set_level(::compress::system::SHALLOW);  // 深压分支 CP2
+    req.set_level(level == CompressLevel::kShallow ? ::compress::system::SHALLOW
+                                                   : ::compress::system::DEEP);
     req.set_version(version0);
     ::compress::system::CompressResponse resp;
     std::string comp;
@@ -130,7 +175,7 @@ CompressPipeline::Result CompressPipeline::ProcessOneImpl(const std::string& blo
   FileHeader header{};
   std::memcpy(header.magic, "CPS1", 4);
   header.format_version = kFormatVersion;
-  header.algorithm = static_cast<std::uint8_t>(CompressLevel::kShallow);
+  header.algorithm = static_cast<std::uint8_t>(level);
   header.slice_count = static_cast<std::uint32_t>(n);
   header.origin_block_size = size;
   header.compressed_len = total_comp;
@@ -180,7 +225,7 @@ CompressPipeline::Result CompressPipeline::ProcessOneImpl(const std::string& blo
     if (ValidateEntryChain(pe) != CompressErr::kOk || ph.origin_block_size != size) {
       break;
     }
-    auto codec = CodecFactory::Create(CompressLevel::kShallow);
+    auto codec = CodecFactory::Create(level);
     if (codec == nullptr) {
       break;
     }

@@ -119,7 +119,7 @@ TEST_F(CompressPipelineTest, ShallowEndToEndReplacesBlock) {
   BlockMetaView meta;
   CompressPipeline pipe(MakeDeps(&cache, &meta));
 
-  ASSERT_EQ(pipe.ProcessOne(path), CompressPipeline::Result::kReplaced);
+  ASSERT_EQ(pipe.ProcessOne(path, CompressLevel::kShallow), CompressPipeline::Result::kReplaced);
 
   const std::string now = ReadFileBytes(path);
   ASSERT_GE(now.size(), kFixedHeaderSize);
@@ -163,7 +163,7 @@ TEST_F(CompressPipelineTest, IncompressibleKeepsOriginal) {
   BlockMetaView meta;
   CompressPipeline pipe(MakeDeps(&cache, &meta));
 
-  ASSERT_EQ(pipe.ProcessOne(path), CompressPipeline::Result::kNoGain);
+  ASSERT_EQ(pipe.ProcessOne(path, CompressLevel::kShallow), CompressPipeline::Result::kNoGain);
 
   const std::string now = ReadFileBytes(path);
   EXPECT_EQ(now, origin);  // 字节级不动
@@ -178,8 +178,160 @@ TEST_F(CompressPipelineTest, EmptyCacheReturnsNoServer) {
   BlockMetaView meta;
   CompressPipeline pipe(MakeDeps(&cache, &meta));
 
-  ASSERT_EQ(pipe.ProcessOne(path), CompressPipeline::Result::kNoServer);
+  ASSERT_EQ(pipe.ProcessOne(path, CompressLevel::kShallow), CompressPipeline::Result::kNoServer);
   EXPECT_EQ(ReadFileBytes(path), origin);
+}
+
+// ⑥：深压分支——浅压块先本地解压还原原料，再 LZMA 深压；跨两次压缩 round-trip 还原最初数据
+TEST_F(CompressPipelineTest, DeepCompressesShallowBlock) {
+  const std::string origin = MakeCompressible(8u << 20);
+  const std::string path = WriteBlock("blk-deep-1", origin);
+  ServerListCache cache;
+  FillCache(&cache);
+  BlockMetaView meta;
+  CompressPipeline pipe(MakeDeps(&cache, &meta));
+
+  ASSERT_EQ(pipe.ProcessOne(path, CompressLevel::kShallow),
+            CompressPipeline::Result::kReplaced);
+  ASSERT_EQ(pipe.ProcessOne(path, CompressLevel::kDeep), CompressPipeline::Result::kReplaced);
+
+  const std::string now = ReadFileBytes(path);
+  FileHeader header{};
+  std::vector<SliceEntry> entries;
+  ASSERT_EQ(ParseHeader(reinterpret_cast<const std::uint8_t*>(now.data()), now.size(), &header,
+                        &entries),
+            CompressErr::kOk);
+  EXPECT_EQ(header.algorithm, 1);  // LZMA 深压
+  EXPECT_EQ(header.slice_count, 2u);
+  EXPECT_EQ(header.origin_block_size, origin.size());
+  ASSERT_EQ(ValidateEntryChain(entries), CompressErr::kOk);
+
+  // 跨两次压缩 round-trip：LZMA 逐切片解压拼接 == 最初原始数据
+  auto codec = CodecFactory::Create(CompressLevel::kDeep);
+  ASSERT_NE(codec, nullptr);
+  std::string restored;
+  for (const auto& e : entries) {
+    restored += DecompressSlice(codec.get(), now.data() + e.compressed_offset, e.compressed_len,
+                                4u << 20);
+  }
+  EXPECT_EQ(restored, origin);
+}
+
+// 已是目标格式短路：深压块再请求深压 → kNoGain，文件字节不动
+TEST_F(CompressPipelineTest, DeepOnAlreadyDeepIsNoop) {
+  const std::string origin = MakeCompressible(2u << 20);
+  const std::string path = WriteBlock("blk-deep-2", origin);
+  ServerListCache cache;
+  FillCache(&cache);
+  BlockMetaView meta;
+  CompressPipeline pipe(MakeDeps(&cache, &meta));
+
+  ASSERT_EQ(pipe.ProcessOne(path, CompressLevel::kDeep), CompressPipeline::Result::kReplaced);
+  const std::string deep_bytes = ReadFileBytes(path);
+  ASSERT_EQ(pipe.ProcessOne(path, CompressLevel::kDeep), CompressPipeline::Result::kNoGain);
+  EXPECT_EQ(ReadFileBytes(path), deep_bytes);
+}
+
+// 生块直接深压（无浅压前置）：LZMA round-trip 还原
+TEST_F(CompressPipelineTest, DeepOnRawBlock) {
+  const std::string origin = MakeCompressible(2u << 20);
+  const std::string path = WriteBlock("blk-deep-3", origin);
+  ServerListCache cache;
+  FillCache(&cache);
+  BlockMetaView meta;
+  CompressPipeline pipe(MakeDeps(&cache, &meta));
+
+  ASSERT_EQ(pipe.ProcessOne(path, CompressLevel::kDeep), CompressPipeline::Result::kReplaced);
+
+  const std::string now = ReadFileBytes(path);
+  FileHeader header{};
+  std::vector<SliceEntry> entries;
+  ASSERT_EQ(ParseHeader(reinterpret_cast<const std::uint8_t*>(now.data()), now.size(), &header,
+                        &entries),
+            CompressErr::kOk);
+  EXPECT_EQ(header.algorithm, 1);
+  ASSERT_EQ(entries.size(), 1u);
+  auto codec = CodecFactory::Create(CompressLevel::kDeep);
+  ASSERT_NE(codec, nullptr);
+  EXPECT_EQ(DecompressSlice(codec.get(), now.data() + entries[0].compressed_offset,
+                            entries[0].compressed_len, origin.size()),
+            origin);
+}
+
+// reviewer CP2 Challenge-1 回归：历史块用 8MB 步长切片（当前配置 4MB），
+// 还原路径不得依赖全局 slice_size——深压后 round-trip 仍还原最初数据
+TEST_F(CompressPipelineTest, DeepRestoresLegacyBlockWithDifferentSliceSize) {
+  const std::string origin = MakeCompressible(10u << 20);  // 10MB：8MB + 2MB 两片
+  constexpr std::size_t kLegacyStride = 8u << 20;
+
+  // 手工构造「历史块」：8MB 步长浅压切片 + 自包含头
+  auto codec = CodecFactory::Create(CompressLevel::kShallow);
+  ASSERT_NE(codec, nullptr);
+  std::vector<std::string> comps;
+  for (std::size_t off = 0; off < origin.size(); off += kLegacyStride) {
+    const std::size_t len = std::min(kLegacyStride, origin.size() - off);
+    std::string comp(len * 2 + 1024, '\0');
+    std::size_t comp_len = 0;
+    ASSERT_EQ(codec->Compress(reinterpret_cast<const std::uint8_t*>(origin.data()) + off, len,
+                              reinterpret_cast<std::uint8_t*>(comp.data()), comp.size(),
+                              &comp_len),
+              CompressErr::kOk);
+    comps.emplace_back(comp.data(), comp_len);
+  }
+  FileHeader legacy{};
+  std::memcpy(legacy.magic, "CPS1", 4);
+  legacy.format_version = kFormatVersion;
+  legacy.algorithm = 0;  // LZ4
+  legacy.slice_count = static_cast<std::uint32_t>(comps.size());
+  legacy.origin_block_size = origin.size();
+  std::vector<SliceEntry> entries(comps.size());
+  std::uint64_t chain = DataRegionOffset(legacy.slice_count);
+  std::uint64_t total = 0;
+  for (std::size_t i = 0; i < comps.size(); ++i) {
+    entries[i].compressed_offset = chain;
+    entries[i].compressed_len = static_cast<std::uint32_t>(comps[i].size());
+    entries[i].crc32 = 0;  // 本用例不校验 crc
+    chain += comps[i].size();
+    total += comps[i].size();
+  }
+  legacy.compressed_len = total;
+  const std::string path = (dir_ / "blk-legacy").string();
+  {
+    std::vector<std::uint8_t> hdr_buf(SerializedHeaderSize(legacy.slice_count));
+    std::size_t hdr_len = 0;
+    ASSERT_EQ(SerializeHeader(legacy, entries.data(), legacy.slice_count, hdr_buf.data(),
+                              hdr_buf.size(), &hdr_len),
+              CompressErr::kOk);
+    std::ofstream out(path, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(hdr_buf.data()),
+              static_cast<std::streamsize>(hdr_len));
+    for (const auto& c : comps) out.write(c.data(), static_cast<std::streamsize>(c.size()));
+  }
+
+  // 当前配置 4MB 的管线深压这块 8MB 步长的历史块
+  ServerListCache cache;
+  FillCache(&cache);
+  BlockMetaView meta;
+  CompressPipeline pipe(MakeDeps(&cache, &meta));
+  ASSERT_EQ(pipe.ProcessOne(path, CompressLevel::kDeep), CompressPipeline::Result::kReplaced);
+
+  // LZMA round-trip 还原最初 10MB
+  const std::string now = ReadFileBytes(path);
+  FileHeader header{};
+  std::vector<SliceEntry> out_entries;
+  ASSERT_EQ(ParseHeader(reinterpret_cast<const std::uint8_t*>(now.data()), now.size(), &header,
+                        &out_entries),
+            CompressErr::kOk);
+  EXPECT_EQ(header.algorithm, 1);
+  EXPECT_EQ(header.origin_block_size, origin.size());
+  auto lzma = CodecFactory::Create(CompressLevel::kDeep);
+  ASSERT_NE(lzma, nullptr);
+  std::string restored;
+  for (const auto& e : out_entries) {
+    restored += DecompressSlice(lzma.get(), now.data() + e.compressed_offset, e.compressed_len,
+                                std::min<std::size_t>(4u << 20, origin.size() - restored.size()));
+  }
+  EXPECT_EQ(restored, origin);
 }
 
 }  // namespace

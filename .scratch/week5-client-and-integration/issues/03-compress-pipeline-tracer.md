@@ -17,7 +17,7 @@
 - [ ] 膨胀块（不可压缩数据）不回写，原数据保持不动（§5.4）
 - [ ] RPC 失败注入（ELIMIT/超时）下退避重选重试成功，且原始数据未发生二次读取
 - [ ] 版本号中途变更：任务取消、已收切片丢弃、temp 删除、日志可查；rename 前二次校验拦截
-- [ ] 深压缩：浅压缩块先本地解压再 LZMA，产物 round-trip 一致
+- [x] 深压缩：浅压缩块先本地解压再 LZMA，产物 round-trip 一致
 - [ ] 启动 .tmp 清扫：构造残留后启动被清理
 - [ ] 全部对外接口异常内捕（注入 codec/RPC/IO 异常不向调用方抛出）
 - [ ] `ctest` 全绿，`-Wall -Wextra` 零警告
@@ -31,3 +31,8 @@
 ### CP1 Challenge-2（reviewer，判断型）：stub 的 Middle Man 去留
 - 问题：CompressServiceRpcStub 是无行为传话筒，IRpcAdapter 接缝已取代其设计意图。
 - 结论（学员拍板）：删。管线直接持有 IRpcAdapter*；设计文档 §7.2 本就只写 IRpcAdapter（桩从未进文档），补登 CompressPipeline 类声明。
+
+### CP2 Challenge-1（reviewer，判断型）：还原路径依赖全局 slice_size
+- 问题：深压前置还原循环用 deps_.slice_size 推旧块切片落点/长度，正确性隐式依赖「旧块写入步长 == 当前进程配置」。
+- 修法：顺序累加还原——切片按序连续平铺是格式定义（ADR-0006），落点=前一片实际终点、长度由解码器报告、总量==origin_block_size 兜底校验；写新块仍用 deps_.slice_size（合法用途）。补回归测试 DeepRestoresLegacyBlockWithDifferentSliceSize（8MB 步长历史块 × 4MB 配置深压 round-trip）。
+- 拍板：用户「继续」（m01359）；pipeline_test 7/7、ctest 16/16 绿。

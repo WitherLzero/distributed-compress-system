@@ -2,7 +2,8 @@
 // 纯逻辑组件：不拥有线程，依赖全部构造注入，测试可脱离线程直接驱动 ProcessOne；
 // executor 线程包装（Pop 循环）随 issue 04 扫描驱动接线。
 // 范围（CP1）：浅压 happy path + 收益校验 + temp/rename 原子替换 + rename 前读回校验；
-// 版本号止损结构就位（逐切片比对 + 回写前二次校验），注入测试在 CP3；深压分支在 CP2。
+// 版本号止损结构就位（逐切片比对 + 回写前二次校验），注入测试在 CP3；
+// CP2 起支持深压：浅压块先本地解压还原原料，再走同一管线发 LZMA（§3.1.3）。
 #pragma once
 
 #include <cstddef>
@@ -11,6 +12,7 @@
 
 namespace compress {
 
+enum class CompressLevel : std::uint8_t;
 class BlockMetaView;
 class IRpcAdapter;
 class RemoteFileAccessor;
@@ -45,11 +47,11 @@ class CompressPipeline {
    * @brief 处理一个冷块：读一次留内存 → 随机选点 → 逐切片 RPC → 收益校验 →
    *        temp + 读回校验 → 原子替换。原始数据全程只在内存一份（§3.1.4 重试粒度）。
    */
-  Result ProcessOne(const std::string& block_path) noexcept;
+  Result ProcessOne(const std::string& block_path, CompressLevel level) noexcept;
 
  private:
   // 工序本体：内部分配可抛异常，由 ProcessOne 外壳统一捕获（铁壳软心）
-  Result ProcessOneImpl(const std::string& block_path);
+  Result ProcessOneImpl(const std::string& block_path, CompressLevel level);
 
   Deps deps_;
 };
