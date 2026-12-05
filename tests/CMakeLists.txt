@@ -66,6 +66,10 @@ add_test(NAME server_runtime COMMAND server_runtime_test)
 add_executable(smoke_query smoke_query.cc)
 target_link_libraries(smoke_query PRIVATE compress_proto BRPC::brpc)
 
+# 票 02 CP3：长驻 client 探针（真实进程边界 + 跨故障窗口活缓存，逐拍打印 SYNC ok/fail）
+add_executable(smoke_client_probe smoke_client_probe.cc)
+target_link_libraries(smoke_client_probe PRIVATE compress_client)
+
 # CP6：心跳负载取样（CPU 增量 / MEM 余量，reader 注入可测）
 add_executable(load_sampler_test load_sampler_test.cc)
 target_include_directories(load_sampler_test PRIVATE ../src/server)
@@ -78,6 +82,14 @@ target_link_libraries(storm_client PRIVATE compress_proto BRPC::brpc)
 add_test(NAME multi_instance_smoke
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/smoke_multi_instance.sh --build-dir ${CMAKE_BINARY_DIR})
 set_tests_properties(multi_instance_smoke PROPERTIES
+  ENVIRONMENT "SMOKE_FAST=1"
+  TIMEOUT 120
+  LABELS smoke)
+
+# 票 02 CP3：client 列表同步四幕烟测（收敛→收缩→沿用→恢复）
+add_test(NAME client_sync_smoke
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/smoke_client_sync.sh --build-dir ${CMAKE_BINARY_DIR})
+set_tests_properties(client_sync_smoke PROPERTIES
   ENVIRONMENT "SMOKE_FAST=1"
   TIMEOUT 120
   LABELS smoke)

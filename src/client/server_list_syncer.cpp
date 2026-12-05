@@ -61,9 +61,9 @@ void ServerListSyncer::Loop() {
   }
 }
 
-void ServerListSyncer::SyncOnce() {
+bool ServerListSyncer::SyncOnce() {
   if (!channel_ready_) {
-    return;  // 通道不可用：沿用旧缓存
+    return false;  // 通道不可用：沿用旧缓存
   }
   system::MasterService_Stub stub(&channel_);
   brpc::Controller cntl;
@@ -74,7 +74,7 @@ void ServerListSyncer::SyncOnce() {
   stub.GetWorkersInfo(&cntl, &req, &resp, nullptr);  // 同步拍（done=nullptr）
   if (cntl.Failed()) {
     LOG(WARNING) << "GetWorkersInfo from " << master_addr_ << " failed: " << cntl.ErrorText();
-    return;  // 没答案：沿用旧缓存
+    return false;  // 没答案：沿用旧缓存
   }
   std::vector<ServerEndpoint> endpoints;
   endpoints.reserve(static_cast<std::size_t>(resp.workers_size()));
@@ -83,6 +83,7 @@ void ServerListSyncer::SyncOnce() {
         ServerEndpoint{w.server_id(), w.ip(), static_cast<std::uint32_t>(w.port())});
   }
   cache_.Replace(std::move(endpoints));  // 有答案采纳，哪怕是空
+  return true;
 }
 
 }  // namespace compress

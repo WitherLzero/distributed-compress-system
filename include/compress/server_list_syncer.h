@@ -36,10 +36,12 @@ class ServerListSyncer {
   void Stop() noexcept;
 
   /// 单拍同步：成功（含空列表 = 实例全灭的合法答案）整体替换缓存；
-  /// RPC 失败/超时沿用旧缓存（§3.2.4）。公开供测试逐拍驱动（ColdScanner::ScanOnce 先例）——
-  /// channel 在构造期 Init（brpc 连接惰性建立，Init 不发起连接），
-  /// 故单拍与线程生命周期解耦：不 Start 也能 SyncOnce。
-  void SyncOnce();
+  /// RPC 失败/超时沿用旧缓存（§3.2.4）。公开供测试/烟测探针逐拍驱动
+  /// （ColdScanner::ScanOnce 先例）——channel 在构造期 Init（brpc 连接惰性建立，
+  /// Init 不发起连接），故单拍与线程生命周期解耦：不 Start 也能 SyncOnce。
+  /// @return true = 本拍采纳（含空表）；false = 失败沿用
+  ///         （票 02 CP3：探针据此区分「同步恢复」与「失败吃旧缓存」）
+  bool SyncOnce();
 
  private:
   // 节拍语义（reviewer Challenge-2 答疑）：beat = RPC 耗时 + interval（wait_for 从
