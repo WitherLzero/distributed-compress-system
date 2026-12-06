@@ -2,6 +2,7 @@
 // 数值默认值均为占位，联调期标定（§5.6）；库内禁止 gflags（§6.2.3 边界纪律 2）。
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 namespace compress {
@@ -9,7 +10,11 @@ namespace compress {
 struct Options {
   std::string data_dir;                        // 扫描根目录（块文件所在）
   std::string master_addr = "127.0.0.1:8001";  // master 地址
-  int scan_interval_sec = 30;                  // 冷数据扫描周期
+  // 冷数据扫描周期：默认 1 天（第 4 课反馈定稿）——触发阈值是天级（7/14 天），
+  // 扫描粒度与阈值同量级即可，无需高频遍历元数据（§3.1.3）；联调/测试显式调小。
+  int scan_interval_sec = 86400;
+  std::uint64_t cold_shallow_age_sec = 7 * 86400;   // 浅压触发：距最后访问 ≥ 7 天且未压缩
+  std::uint64_t cold_deep_age_sec = 14 * 86400;     // 深压触发：≥ 14 天且当前浅压态
   double min_saving_ratio = 0.10;  // 整块节省率阈值，低于则放弃压缩（§5.4）
   std::string temp_dir;            // AtomicReplacer 临时目录；空 = <目标目录>/.tmp/。
                                    // 消费方 = compress_client 回写路径（W5）：datanode 宿主

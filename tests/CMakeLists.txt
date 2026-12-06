@@ -61,6 +61,11 @@ add_executable(client_core_test client_core_test.cc)
 target_link_libraries(client_core_test PRIVATE compress_client GTest::gtest GTest::gtest_main)
 add_test(NAME client_core COMMAND client_core_test)
 
+# 票 04 CP1：三态判定纯逻辑 + 文件头状态探测
+add_executable(cold_scanner_test cold_scanner_test.cc)
+target_link_libraries(cold_scanner_test PRIVATE compress_client GTest::gtest GTest::gtest_main)
+add_test(NAME cold_scanner COMMAND cold_scanner_test)
+
 # CP5：心跳客户端（真 master 服务端 + reporter 被测件）
 add_executable(heartbeat_reporter_test heartbeat_reporter_test.cc)
 target_include_directories(heartbeat_reporter_test PRIVATE ../src/server ../src/master)
