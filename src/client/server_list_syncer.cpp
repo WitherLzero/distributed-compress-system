@@ -31,7 +31,13 @@ ServerListSyncer::ServerListSyncer(std::string master_addr, std::string client_i
   }
 }
 
-void ServerListSyncer::Start() { thread_ = std::thread([this] { Loop(); }); }
+bool ServerListSyncer::Start() {
+  if (thread_.joinable()) {
+    return false;  // 重复 Start：原线程仍持有，直接换 thread_ 会 std::terminate
+  }
+  thread_ = std::thread([this] { Loop(); });
+  return true;
+}
 
 void ServerListSyncer::Stop() noexcept {
   {

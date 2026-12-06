@@ -66,6 +66,11 @@ add_executable(cold_scanner_test cold_scanner_test.cc)
 target_link_libraries(cold_scanner_test PRIVATE compress_client GTest::gtest GTest::gtest_main)
 add_test(NAME cold_scanner COMMAND cold_scanner_test)
 
+# 票 04 CP3：executor 线程包装 + Done 回归 + 扫描到替换端到端
+add_executable(compress_executor_test compress_executor_test.cc)
+target_link_libraries(compress_executor_test PRIVATE compress_client compress_codec compress_proto GTest::gtest GTest::gtest_main)
+add_test(NAME compress_executor COMMAND compress_executor_test)
+
 # CP5：心跳客户端（真 master 服务端 + reporter 被测件）
 add_executable(heartbeat_reporter_test heartbeat_reporter_test.cc)
 target_include_directories(heartbeat_reporter_test PRIVATE ../src/server ../src/master)

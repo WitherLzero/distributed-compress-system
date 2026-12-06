@@ -13,6 +13,7 @@ enum class CompressErr : std::uint8_t {
   kIo,          // 本地文件系统错误
   kBufSmall,    // 缓冲不足，out_len 已带回所需容量，扩容重调一次
   kBusy,        // 解压通道饱和，稍后重试
+  kInternal,    // 内部异常被 noexcept 边界捕获（装配期 bad_alloc 等，票 04 CP3）
 };
 
 inline const char* ToString(CompressErr e) noexcept {
@@ -29,6 +30,8 @@ inline const char* ToString(CompressErr e) noexcept {
       return "kBufSmall";
     case CompressErr::kBusy:
       return "kBusy";
+    case CompressErr::kInternal:
+      return "kInternal";
   }
   return "unknown";
 }

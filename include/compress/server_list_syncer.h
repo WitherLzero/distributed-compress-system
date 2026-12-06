@@ -30,7 +30,9 @@ class ServerListSyncer {
   ServerListSyncer& operator=(const ServerListSyncer&) = delete;
 
   /// 起线程，首拍立即发生（冷启动不等首个周期，HeartbeatReporter::Start 同型）。
-  void Start();
+  /// @return false = 已在运行（重复 Start）；与 executor/scanner 的 Start 对齐，
+  ///         让组合根能做统一三查回滚（票 04 台账 CP3-C1）
+  bool Start();
 
   /// 幂等停机：置 stop → 唤醒等待中的同步线程 → join。
   void Stop() noexcept;

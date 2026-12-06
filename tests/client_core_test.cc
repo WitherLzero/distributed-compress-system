@@ -1,17 +1,25 @@
-// 票 03 CP4：ClientCore 生命周期纪律 + datanode 启动 .tmp 残留清扫（W4 票 06 移交）
+// 票 03 CP4 + 票 04 CP3：ClientCore 生命周期纪律、启动 .tmp 残留清扫（W4 票 06 移交）、
+// 三线程随 Start/Shutdown 启停不挂死（票 04 ⑤）。
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
 
+#include "compress/block_catalog.h"
 #include "compress/client_core.h"
+#include "compress/options.h"
 
 namespace {
 
 using compress::ClientCore;
 using compress::CompressErr;
 using compress::Options;
+
+struct EmptyCatalog : compress::IBlockCatalog {
+  std::vector<compress::BlockMeta> Snapshot() const override { return {}; }
+};
 
 class ClientCoreTest : public ::testing::Test {
  protected:
@@ -26,6 +34,7 @@ class ClientCoreTest : public ::testing::Test {
   void TearDown() override { std::filesystem::remove_all(dir_); }
 
   std::filesystem::path dir_;
+  EmptyCatalog catalog_;
 };
 
 TEST_F(ClientCoreTest, StartBeforeAssembleIsWrongState) {
@@ -35,7 +44,14 @@ TEST_F(ClientCoreTest, StartBeforeAssembleIsWrongState) {
 
 TEST_F(ClientCoreTest, AssembleEmptyDataDirIsInvalidArg) {
   ClientCore core;
-  EXPECT_EQ(core.Assemble(Options{}), CompressErr::kInvalidArg);
+  EXPECT_EQ(core.Assemble(Options{}, &catalog_), CompressErr::kInvalidArg);
+}
+
+TEST_F(ClientCoreTest, AssembleNullCatalogIsInvalidArg) {
+  Options opts;
+  opts.data_dir = dir_.string();
+  ClientCore core;
+  EXPECT_EQ(core.Assemble(opts, nullptr), CompressErr::kInvalidArg);
 }
 
 // ⑧：启动清扫——.tmp 里的孤儿 temp 被清掉，目录本身与无关文件不动
@@ -50,7 +66,7 @@ TEST_F(ClientCoreTest, StartSweepsTmpResidue) {
   Options opts;
   opts.data_dir = dir_.string();
   ClientCore core;
-  ASSERT_EQ(core.Assemble(opts), CompressErr::kOk);
+  ASSERT_EQ(core.Assemble(opts, &catalog_), CompressErr::kOk);
   ASSERT_EQ(core.Start(), CompressErr::kOk);
 
   EXPECT_FALSE(std::filesystem::exists(tmp / "blk-a.tmp.XXXXXX"));  // temp 残留清净
@@ -58,14 +74,31 @@ TEST_F(ClientCoreTest, StartSweepsTmpResidue) {
   EXPECT_TRUE(std::filesystem::exists(tmp / "operator-note.txt"));  // 模式过滤：非 temp 幸存
   EXPECT_TRUE(std::filesystem::exists(tmp));                        // 目录本身保留
   EXPECT_TRUE(std::filesystem::exists(dir_ / "keep.me"));           // 无关文件不动
+  core.Shutdown();  // Start 已拉起线程，必须收尾
 }
 
 TEST_F(ClientCoreTest, StartWithoutTmpDirIsOk) {
   Options opts;
   opts.data_dir = dir_.string();
   ClientCore core;
-  ASSERT_EQ(core.Assemble(opts), CompressErr::kOk);
+  ASSERT_EQ(core.Assemble(opts, &catalog_), CompressErr::kOk);
   EXPECT_EQ(core.Start(), CompressErr::kOk);  // 无 .tmp = 无残留，正常
+  core.Shutdown();
+}
+
+// 票 04 ⑤：扫描/同步/压缩三线程随 client 启停——master 不可达（127.0.0.1:1 快速拒绝）、
+// 空清单下 Start 成功、Shutdown 迅速返回不挂死、幂等
+TEST_F(ClientCoreTest, StartThreadsAndShutdownIsPrompt) {
+  Options opts;
+  opts.data_dir = dir_.string();
+  opts.master_addr = "127.0.0.1:1";  // 不可达：同步线程失败沿用空缓存，不阻塞停机
+  ClientCore core;
+  ASSERT_EQ(core.Assemble(opts, &catalog_), CompressErr::kOk);
+  ASSERT_EQ(core.Start(), CompressErr::kOk);
+  const auto t0 = std::chrono::steady_clock::now();
+  core.Shutdown();
+  EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(2));
+  core.Shutdown();  // 幂等
 }
 
 }  // namespace

@@ -1,39 +1,44 @@
-// client 侧组合根：创建（Assemble）装配全部组件，Start/Shutdown 管线程生命周期（设计文档 §7.2）。
-// 公开接口遵循 ADR-0005 四纪律：无异常出口（noexcept 边界）、无全局配置注册（Options 值注入）、
-// Read 语义对齐 pread、零静态初始化。
+// ClientCore —— 宿主（datanode）嵌入 client 的动态库入口（设计文档 §6.1）。
+// 组合根：装配并持有全部组件；实现细节经 pImpl 隐藏（Options 前向声明亦可——
+// 宿主源码只需头 + 动态库）。票 04 CP3 起 Start 拉起三线程：
+//   ServerListSyncer（master 同步）→ CompressExecutor（worker）→ ColdScanner（扫描）；
+// Shutdown 逆序收尾：scanner.Stop → syncer.Stop → executor.Shutdown
+//   （先断任务来源，再断服务发现，最后排干队列）。
+// 线程随 Start 启动、随 Shutdown 退出，均 cv 唤醒即退，不挂死宿主进程（票 04 ⑤）。
 #pragma once
 
-#include <cstddef>
 #include <cstdint>
+#include <string>
 
 #include "compress/error_code.h"
-#include "compress/options.h"
 
 namespace compress {
 
+class IBlockCatalog;
+struct Options;
+
 class ClientCore {
  public:
-  ClientCore() = default;
+  ClientCore();
+  ~ClientCore();  // 内部调 Shutdown
 
-  CompressErr Assemble(const Options& opts) noexcept;  // 装配以下组件并建立依赖连线
-  CompressErr Start() noexcept;                        // 起扫描/压缩/列表同步线程
-  void Shutdown() noexcept;  // 排空在途任务、join 线程、释放组件
+  ClientCore(const ClientCore&) = delete;
+  ClientCore& operator=(const ClientCore&) = delete;
 
-  /**
-   * @brief Read 门面实现，语义对齐 pread：不隐含偏移推进，返回实际可读字节数。
-   * 命中压缩块：读文件头 → 定位切片 → 拉取解压；未压缩块（无头）：直读透传。
-   * @param path 块文件路径
-   * @param offset 读取起始偏移（原始未压缩坐标系）
-   * @param buf 调用方输出缓冲
-   * @param cap buf 容量（字节）
-   * @param out_len 带回实际写入字节数；buf 不足时返 kBufSmall 并带回所需容量
-   */
-  CompressErr Read(const char* path, std::uint64_t offset, char* buf, std::size_t cap,
-                   std::size_t* out_len) noexcept;
+  // 装配：校验 Options、创建全部组件并接线。cold catalog 由宿主实现（决策⑥）。
+  CompressErr Assemble(const Options& opts, IBlockCatalog* catalog) noexcept;
+  // 启动：清扫 .tmp 残留 → 拉起三线程。须在 Assemble 之后调用。
+  CompressErr Start() noexcept;
+  // 停机：逆序停三线程并 join，幂等。
+  void Shutdown() noexcept;
+  // 读路径：pread 语义读取块数据（命中在途压缩自动 Bump 版本）。
+  // 本票（issue 04）未实现：返 kWrongState 而非占位假成功（W5 票 05 读路径）。
+  CompressErr Read(const std::string& data_id, std::uint64_t offset,
+                   std::uint64_t len, std::string* out) noexcept;
 
  private:
-  Options opts_{};
-  bool assembled_ = false;
+  struct Impl;
+  Impl* impl_ = nullptr;  // 裸指针 + new/delete：noexcept 构造期无分配异常路径
 };
 
 }  // namespace compress
