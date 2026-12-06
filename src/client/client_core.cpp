@@ -14,6 +14,7 @@
 #include "compress/compress_pipeline.h"
 #include "compress/compress_task_queue.h"
 #include "compress/options.h"
+#include "compress/read_path.h"
 #include "compress/remote_file_accessor.h"
 #include "compress/server_list_cache.h"
 #include "compress/server_list_syncer.h"
@@ -31,6 +32,7 @@ struct ClientCore::Impl {
   ServerListSyncer* syncer = nullptr;   // 构造需 cache 引用，Assemble 时创建
   CompressTaskQueue queue{8};           // client 队列容量：扫描候选丢弃下轮重扫（§7.4）
   CompressPipeline* pipeline = nullptr;
+  ReadPath* read_path = nullptr;  // 票 05：读路径纯逻辑，Assemble 接线
   CompressExecutor executor;
   ColdScanner scanner;
   bool assembled = false;
@@ -41,6 +43,7 @@ ClientCore::ClientCore() : impl_(new (std::nothrow) Impl()) {}
 
 ClientCore::~ClientCore() {
   Shutdown();
+  delete impl_->read_path;
   delete impl_->pipeline;
   delete impl_->syncer;
   delete impl_;
@@ -75,6 +78,14 @@ CompressErr ClientCore::Assemble(const Options& opts, IBlockCatalog* catalog) no
   }
   impl_->executor.Init(&impl_->queue, impl_->pipeline);
   impl_->scanner.Init(catalog, &impl_->queue, &impl_->files, impl_->opts);
+  ReadPath::Deps rd;
+  rd.files = &impl_->files;
+  rd.meta = &impl_->meta;
+  delete impl_->read_path;
+  impl_->read_path = new (std::nothrow) ReadPath(rd);
+  if (impl_->read_path == nullptr) {
+    return CompressErr::kInternal;
+  }
   impl_->assembled = true;
   return CompressErr::kOk;
 }
@@ -117,11 +128,12 @@ void ClientCore::Shutdown() noexcept {
 
 CompressErr ClientCore::Read(const std::string& data_id, std::uint64_t offset,
                              std::uint64_t len, std::string* out) noexcept {
-  (void)data_id;
-  (void)offset;
-  (void)len;
-  (void)out;
-  return CompressErr::kWrongState;  // 读路径留 W5 票 05；诚实拒绝优于假成功
+  if (impl_ == nullptr || !impl_->assembled) {
+    return CompressErr::kWrongState;
+  }
+  // 当前 data_id 即块文件路径（票 05 决策①）；宿主块 ID → 路径的映射归属未定，
+  // 已记票 05 台账，归 issue 06 三方集成时裁定
+  return impl_->read_path->Read(data_id, offset, len, out);
 }
 
 }  // namespace compress

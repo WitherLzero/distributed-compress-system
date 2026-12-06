@@ -6,6 +6,7 @@ add_library(compress_client SHARED
     client_core.cpp
     cold_scanner.cpp
     compress_executor.cpp
+    read_path.cpp
     compress_pipeline.cpp
     remote_file_accessor.cpp
     server_list_syncer.cpp

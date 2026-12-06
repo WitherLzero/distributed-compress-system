@@ -42,6 +42,12 @@ TEST_F(ClientCoreTest, StartBeforeAssembleIsWrongState) {
   EXPECT_EQ(core.Start(), CompressErr::kWrongState);
 }
 
+TEST_F(ClientCoreTest, ReadBeforeAssembleIsWrongState) {
+  ClientCore core;
+  std::string out;
+  EXPECT_EQ(core.Read("/any/block.blk", 0, 10, &out), CompressErr::kWrongState);
+}
+
 TEST_F(ClientCoreTest, AssembleEmptyDataDirIsInvalidArg) {
   ClientCore core;
   EXPECT_EQ(core.Assemble(Options{}, &catalog_), CompressErr::kInvalidArg);

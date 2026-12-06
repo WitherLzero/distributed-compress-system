@@ -61,6 +61,11 @@ add_executable(client_core_test client_core_test.cc)
 target_link_libraries(client_core_test PRIVATE compress_client GTest::gtest GTest::gtest_main)
 add_test(NAME client_core COMMAND client_core_test)
 
+# 票 05 CP1：读路径——直通/解压/随机定位/命中 Bump
+add_executable(read_path_test read_path_test.cc)
+target_link_libraries(read_path_test PRIVATE compress_client GTest::gtest GTest::gtest_main)
+add_test(NAME read_path COMMAND read_path_test)
+
 # 票 04 CP1：三态判定纯逻辑 + 文件头状态探测
 add_executable(cold_scanner_test cold_scanner_test.cc)
 target_link_libraries(cold_scanner_test PRIVATE compress_client GTest::gtest GTest::gtest_main)

@@ -31,8 +31,8 @@ class ClientCore {
   CompressErr Start() noexcept;
   // 停机：逆序停三线程并 join，幂等。
   void Shutdown() noexcept;
-  // 读路径：pread 语义读取块数据（命中在途压缩自动 Bump 版本）。
-  // 本票（issue 04）未实现：返 kWrongState 而非占位假成功（W5 票 05 读路径）。
+  // 读路径（票 05）：pread 语义读取块数据；未压缩直通、已压缩本地解压，
+  // 命中即 Bump 版本（在途压缩任务止损，§3.1.4）。未 Assemble 返 kWrongState。
   CompressErr Read(const std::string& data_id, std::uint64_t offset,
                    std::uint64_t len, std::string* out) noexcept;
 
