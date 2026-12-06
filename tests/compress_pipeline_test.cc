@@ -11,6 +11,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <random>
 #include <string>
 #include <vector>
@@ -21,6 +22,7 @@
 #include "compress/compress_pipeline.h"
 #include "compress/compressed_file_header.h"
 #include "compress/remote_file_accessor.h"
+#include "compress/rpc_adapter.h"
 #include "compress/server_list_cache.h"
 #include "compress_service_impl.h"
 #include "worker_pool.h"
@@ -107,6 +109,44 @@ class CompressPipelineTest : public ::testing::Test {
   BrpcRpcAdapter adapter_{15000};
   RemoteFileAccessor files_;
   inline static int counter_ = 0;
+};
+
+// CP3 黑盒故障注入道具：可编程 RPC 错误脚本 + 调用内回调（在压缩中途「作案」——
+// 删源文件 / Bump 版本 / 删块，全部不经生产代码接缝）
+class FakeRpcAdapter : public IRpcAdapter {
+ public:
+  std::function<void(int)> hook;  // 第 idx 次调用前执行
+  std::vector<RpcErr> script;     // 第 idx 次调用返回的错误；耗尽后正常压缩
+  int calls = 0;
+
+  RpcErr CallCompress(const std::string& server_addr,
+                      const ::compress::system::CompressRequest& req, std::string_view payload,
+                      ::compress::system::CompressResponse* resp,
+                      std::string* resp_payload) noexcept override {
+    (void)server_addr;
+    (void)req;
+    const int idx = calls++;
+    if (hook) {
+      hook(idx);
+    }
+    const RpcErr e = idx < static_cast<int>(script.size()) ? script[idx] : RpcErr::kOk;
+    if (e != RpcErr::kOk) {
+      return e;
+    }
+    auto codec = CodecFactory::Create(CompressLevel::kShallow);
+    std::string out(payload.size() + payload.size() / 255 + 64, '\0');  // LZ4 bound
+    std::size_t out_len = 0;
+    if (codec == nullptr ||
+        codec->Compress(reinterpret_cast<const std::uint8_t*>(payload.data()), payload.size(),
+                        reinterpret_cast<std::uint8_t*>(out.data()), out.size(), &out_len) !=
+            CompressErr::kOk) {
+      return RpcErr::kOther;
+    }
+    resp->set_result(::compress::system::OK);
+    resp->set_compressed_len(out_len);
+    resp_payload->assign(out.data(), out_len);
+    return RpcErr::kOk;
+  }
 };
 
 // ①②：8MB 可压冷块（2 切片）经完整管线被压缩替换；文件头解析正确、
@@ -332,6 +372,111 @@ TEST_F(CompressPipelineTest, DeepRestoresLegacyBlockWithDifferentSliceSize) {
                                 std::min<std::size_t>(4u << 20, origin.size() - restored.size()));
   }
   EXPECT_EQ(restored, origin);
+}
+
+
+// ④：ELIMIT 失败后退避重选重试成功；首次 RPC 时源文件被删仍成功 =
+// 重试复用内存 buffer，原始数据未发生二次读取（§3.1.4/§5.3）
+TEST_F(CompressPipelineTest, RetryAfterElimitSucceedsWithoutReread) {
+  const std::string origin = MakeCompressible(4u << 20);
+  const std::string path = WriteBlock("blk-retry", origin);
+  ServerListCache cache;
+  FillCache(&cache);
+  BlockMetaView meta;
+  FakeRpcAdapter fake;
+  fake.script = {RpcErr::kLimited};
+  fake.hook = [&](int idx) {
+    if (idx == 0) std::filesystem::remove(path);  // 首次 RPC 时删掉源文件
+  };
+  auto deps = MakeDeps(&cache, &meta);
+  deps.rpc = &fake;
+  deps.backoff_ms = 1;
+  CompressPipeline pipe(deps);
+
+  ASSERT_EQ(pipe.ProcessOne(path, CompressLevel::kShallow), CompressPipeline::Result::kReplaced);
+  EXPECT_EQ(fake.calls, 2);  // 首发 ELIMIT + 重试成功
+
+  // round-trip：重试产物可还原最初数据
+  const std::string now = ReadFileBytes(path);
+  FileHeader header{};
+  std::vector<SliceEntry> entries;
+  ASSERT_EQ(ParseHeader(reinterpret_cast<const std::uint8_t*>(now.data()), now.size(), &header,
+                        &entries),
+            CompressErr::kOk);
+  auto codec = CodecFactory::Create(CompressLevel::kShallow);
+  ASSERT_NE(codec, nullptr);
+  EXPECT_EQ(DecompressSlice(codec.get(), now.data() + entries[0].compressed_offset,
+                            entries[0].compressed_len, origin.size()),
+            origin);
+}
+
+// ④：重试耗尽（连续超时）→ kRpcFailed，块保持原样
+TEST_F(CompressPipelineTest, RetryExhaustedReturnsRpcFailed) {
+  const std::string origin = MakeCompressible(4u << 20);
+  const std::string path = WriteBlock("blk-exhaust", origin);
+  ServerListCache cache;
+  FillCache(&cache);
+  BlockMetaView meta;
+  FakeRpcAdapter fake;
+  fake.script = {RpcErr::kTimeout, RpcErr::kTimeout, RpcErr::kTimeout};
+  auto deps = MakeDeps(&cache, &meta);
+  deps.rpc = &fake;
+  deps.backoff_ms = 1;
+  CompressPipeline pipe(deps);
+
+  ASSERT_EQ(pipe.ProcessOne(path, CompressLevel::kShallow),
+            CompressPipeline::Result::kRpcFailed);
+  EXPECT_EQ(fake.calls, 3);  // max_attempts 上限
+  EXPECT_EQ(ReadFileBytes(path), origin);
+}
+
+// ⑤：压缩中途块被读（版本 Bump）→ 切片边界止损：任务取消、第二片不再请求、
+// 原块字节不动、无 temp 残留（取消发生在 temp 创建前）
+TEST_F(CompressPipelineTest, VersionBumpMidFlightCancels) {
+  const std::string origin = MakeCompressible(8u << 20);  // 2 切片
+  const std::string path = WriteBlock("blk-bump", origin);
+  ServerListCache cache;
+  FillCache(&cache);
+  BlockMetaView meta;
+  FakeRpcAdapter fake;
+  fake.hook = [&](int idx) {
+    if (idx == 0) meta.Bump(path);  // 第一片在途时被读
+  };
+  auto deps = MakeDeps(&cache, &meta);
+  deps.rpc = &fake;
+  deps.backoff_ms = 1;
+  CompressPipeline pipe(deps);
+
+  ASSERT_EQ(pipe.ProcessOne(path, CompressLevel::kShallow), CompressPipeline::Result::kCancelled);
+  EXPECT_EQ(fake.calls, 1);  // 止损点在切片边界：第二片从未发出
+  EXPECT_EQ(ReadFileBytes(path), origin);
+  EXPECT_FALSE(std::filesystem::exists(dir_ / ".tmp"));
+}
+
+// ⑤：压缩中途块被删除（墓碑）→ 取消且已删块不复活（rename 未执行）；
+// 无墓碑时 Version 返回 0 == version0，rename 会把 temp 改成已删路径 = 复活
+TEST_F(CompressPipelineTest, BlockRemovedMidFlightCancelsNoResurrect) {
+  const std::string origin = MakeCompressible(4u << 20);
+  const std::string path = WriteBlock("blk-removed", origin);
+  ServerListCache cache;
+  FillCache(&cache);
+  BlockMetaView meta;
+  FakeRpcAdapter fake;
+  fake.hook = [&](int idx) {
+    if (idx == 0) {
+      std::filesystem::remove(path);  // 宿主删块
+      meta.Remove(path);              // 看板立墓碑
+    }
+  };
+  auto deps = MakeDeps(&cache, &meta);
+  deps.rpc = &fake;
+  deps.backoff_ms = 1;
+  CompressPipeline pipe(deps);
+
+  ASSERT_EQ(pipe.ProcessOne(path, CompressLevel::kShallow), CompressPipeline::Result::kCancelled);
+  EXPECT_EQ(fake.calls, 1);
+  EXPECT_FALSE(std::filesystem::exists(path));  // 已删块未复活
+  EXPECT_FALSE(std::filesystem::exists(dir_ / ".tmp"));
 }
 
 }  // namespace

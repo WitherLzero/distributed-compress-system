@@ -2,7 +2,12 @@
 
 #include <butil/crc32c.h>
 
+#include <butil/logging.h>  // butil 日志：与 brpc 同体，避开系统 glog 双 -v 注册冲突（票 05 欠账）
+
+#include <algorithm>
+#include <chrono>
 #include <cstring>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -46,6 +51,8 @@ CompressErr ReadAllFd(int fd, void* buf, std::size_t len, std::uint64_t offset) 
   }
   return CompressErr::kOk;
 }
+
+constexpr std::uint32_t kMaxBackoffMs = 2000;  // 退避封顶（§5.3）
 
 }  // namespace
 
@@ -123,45 +130,64 @@ CompressPipeline::Result CompressPipeline::ProcessOneImpl(const std::string& blo
 
   const std::uint64_t version0 = deps_.meta->Version(block_path);
 
-  // 2. 随机选点（缓存空 = master 未就绪/实例全灭，不崩溃）
-  ServerEndpoint ep;
-  if (!deps_.cache->Pick(&ep)) {
-    return Result::kNoServer;
-  }
-  const std::string addr = ep.ip + ":" + std::to_string(ep.port);
-
-  // 3. 逐切片串行 RPC：取消止损点在切片边界，内存 = 块 + 1 在途切片
+  // 2+3. 选点 + 逐切片串行 RPC（§3.1.3）；RPC 失败退避重选重试（§5.3）——
+  // 原料 buffer 全程复用，任何重试不得二次读盘（§3.1.4）
   const std::size_t n = static_cast<std::size_t>((size + deps_.slice_size - 1) / deps_.slice_size);
   std::vector<SliceEntry> entries(n);
   std::vector<std::string> chunks(n);
   std::uint64_t total_comp = 0;
-  for (std::size_t i = 0; i < n; ++i) {
-    const std::uint64_t off = i * deps_.slice_size;
-    const std::size_t len =
-        static_cast<std::size_t>(deps_.slice_size < size - off ? deps_.slice_size : size - off);
-    ::compress::system::CompressRequest req;
-    req.set_data_id(block_path);
-    req.set_origin_len(len);
-    req.set_level(level == CompressLevel::kShallow ? ::compress::system::SHALLOW
-                                                   : ::compress::system::DEEP);
-    req.set_version(version0);
-    ::compress::system::CompressResponse resp;
-    std::string comp;
-    const RpcErr e = deps_.rpc->CallCompress(addr, req, std::string_view(origin).substr(off, len),
-                                             &resp, &comp);
-    // 防腐：len 与附件实际大小不一致按失败处理
-    if (e != RpcErr::kOk || resp.result() != ::compress::system::OK ||
-        comp.size() != resp.compressed_len()) {
-      return Result::kRpcFailed;  // 退避重选策略在调用方（CP3 接线）
+  bool all_ok = false;
+  std::uint32_t backoff = deps_.backoff_ms;
+  for (int attempt = 0; attempt < deps_.max_attempts && !all_ok; ++attempt) {
+    if (attempt > 0) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(backoff));
+      backoff = std::min(backoff * 2, kMaxBackoffMs);
     }
-    entries[i].compressed_len = static_cast<std::uint32_t>(comp.size());
-    entries[i].crc32 = butil::crc32c::Value(origin.data() + off, len);
-    total_comp += comp.size();
-    chunks[i] = std::move(comp);
-    // 每收齐一个切片比对一次版本号：变更即止损（已收切片随栈析构丢弃，§3.1.4）
-    if (deps_.meta->Version(block_path) != version0) {
-      return Result::kCancelled;
+    ServerEndpoint ep;
+    if (!deps_.cache->Pick(&ep)) {
+      return Result::kNoServer;  // 缓存空 = master 未就绪/实例全灭，不崩溃
     }
+    const std::string addr = ep.ip + ":" + std::to_string(ep.port);
+    total_comp = 0;  // 本轮重新累计（上轮可能有在途切片残骸）
+    bool round_ok = true;
+    for (std::size_t i = 0; i < n; ++i) {
+      const std::uint64_t off = i * deps_.slice_size;
+      const std::size_t len =
+          static_cast<std::size_t>(deps_.slice_size < size - off ? deps_.slice_size : size - off);
+      ::compress::system::CompressRequest req;
+      req.set_data_id(block_path);
+      req.set_origin_len(len);
+      req.set_level(level == CompressLevel::kShallow ? ::compress::system::SHALLOW
+                                                     : ::compress::system::DEEP);
+      req.set_version(version0);
+      ::compress::system::CompressResponse resp;
+      std::string comp;
+      const RpcErr e =
+          deps_.rpc->CallCompress(addr, req, std::string_view(origin).substr(off, len), &resp,
+                                  &comp);
+      // 防腐：len 与附件实际大小不一致按失败处理
+      if (e != RpcErr::kOk || resp.result() != ::compress::system::OK ||
+          comp.size() != resp.compressed_len()) {
+        LOG(WARNING) << "compress slice rpc failed, block=" << block_path << " slice=" << i
+                     << " attempt=" << attempt << " addr=" << addr;
+        round_ok = false;
+        break;
+      }
+      entries[i].compressed_len = static_cast<std::uint32_t>(comp.size());
+      entries[i].crc32 = butil::crc32c::Value(origin.data() + off, len);
+      total_comp += comp.size();
+      chunks[i] = std::move(comp);
+      // 每收齐一个切片比对一次版本号：变更即止损（已收切片随栈析构丢弃，§3.1.4）
+      if (deps_.meta->Version(block_path) != version0) {
+        LOG(WARNING) << "compress cancelled by version change, block=" << block_path
+                     << " slice=" << i;
+        return Result::kCancelled;
+      }
+    }
+    all_ok = round_ok;
+  }
+  if (!all_ok) {
+    return Result::kRpcFailed;  // 重试耗尽：原料 buffer 随栈析构，块保持原样
   }
 
   // 4. 收益校验（§5.4）：按落盘总字节（头 + 数据区）算整块节省率
@@ -253,6 +279,7 @@ CompressPipeline::Result CompressPipeline::ProcessOneImpl(const std::string& blo
 
   // 7. 回写前二次版本校验（同一机制覆盖块被删除，§3.1.4），通过才 rename
   if (deps_.meta->Version(block_path) != version0) {
+    LOG(WARNING) << "compress cancelled by version change before rename, block=" << block_path;
     replacer.Abort();
     return Result::kCancelled;
   }
