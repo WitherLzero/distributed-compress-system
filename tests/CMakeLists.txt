@@ -56,6 +56,11 @@ target_include_directories(compress_pipeline_test PRIVATE ../src/server)
 target_link_libraries(compress_pipeline_test PRIVATE compress_client server_core GTest::gtest GTest::gtest_main)
 add_test(NAME compress_pipeline COMMAND compress_pipeline_test)
 
+# 票 03 CP4：ClientCore 生命周期 + .tmp 启动清扫（W4 票 06 移交）
+add_executable(client_core_test client_core_test.cc)
+target_link_libraries(client_core_test PRIVATE compress_client GTest::gtest GTest::gtest_main)
+add_test(NAME client_core COMMAND client_core_test)
+
 # CP5：心跳客户端（真 master 服务端 + reporter 被测件）
 add_executable(heartbeat_reporter_test heartbeat_reporter_test.cc)
 target_include_directories(heartbeat_reporter_test PRIVATE ../src/server ../src/master)

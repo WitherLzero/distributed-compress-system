@@ -30,6 +30,10 @@ class ClientCore {
    */
   CompressErr Read(const char* path, std::uint64_t offset, char* buf, std::size_t cap,
                    std::size_t* out_len) noexcept;
+
+ private:
+  Options opts_{};
+  bool assembled_ = false;
 };
 
 }  // namespace compress

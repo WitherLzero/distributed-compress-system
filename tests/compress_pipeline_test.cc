@@ -479,4 +479,35 @@ TEST_F(CompressPipelineTest, BlockRemovedMidFlightCancelsNoResurrect) {
   EXPECT_FALSE(std::filesystem::exists(dir_ / ".tmp"));
 }
 
+
+// ⑦：IO 失败分支不抛异常——读不存在路径返回 kIoError 而非抛出
+TEST_F(CompressPipelineTest, IoFailureReturnsErrorNotThrow) {
+  ServerListCache cache;
+  FillCache(&cache);
+  BlockMetaView meta;
+  auto deps = MakeDeps(&cache, &meta);
+  CompressPipeline pipe(deps);
+  CompressPipeline::Result r = CompressPipeline::Result::kInternal;  // 占位，EXPECT_NO_THROW 内覆写
+  EXPECT_NO_THROW(r = pipe.ProcessOne((dir_ / "no-such-block").string(),
+                                       CompressLevel::kShallow));
+  EXPECT_EQ(r, CompressPipeline::Result::kIoError);
+}
+
+// ⑦：codec/格式失败分支不抛异常——CPS1 魔数 + 垃圾头的损坏压缩块走深压，
+// 1.5 还原步 ParseHeader 失败：返回 kIoError、不抛出、原文件字节不动
+TEST_F(CompressPipelineTest, CorruptCompressedBlockDeepReturnsIoErrorNotThrow) {
+  std::string garbage(kFixedHeaderSize, '\0');
+  std::memcpy(garbage.data(), "CPS1", 4);  // 魔数命中 LooksCompressed，头是垃圾
+  const std::string path = WriteBlock("blk-corrupt", garbage);
+  ServerListCache cache;
+  FillCache(&cache);
+  BlockMetaView meta;
+  auto deps = MakeDeps(&cache, &meta);
+  CompressPipeline pipe(deps);
+  CompressPipeline::Result r = CompressPipeline::Result::kInternal;  // 占位，EXPECT_NO_THROW 内覆写
+  EXPECT_NO_THROW(r = pipe.ProcessOne(path, CompressLevel::kDeep));
+  EXPECT_EQ(r, CompressPipeline::Result::kIoError);
+  EXPECT_EQ(ReadFileBytes(path), garbage);  // 原块未动
+}
+
 }  // namespace
