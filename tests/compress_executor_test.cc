@@ -21,6 +21,7 @@
 #include "compress/compress_task_queue.h"
 #include "compress/compressed_file_header.h"
 #include "compress/options.h"
+#include "compress/read_path.h"
 #include "compress/remote_file_accessor.h"
 #include "compress/server_list_cache.h"
 #include "fake_rpc_adapter.h"
@@ -158,6 +159,83 @@ TEST_F(CompressExecutorTest, ScanToReplaceEndToEnd) {
   EXPECT_TRUE(WaitReplaced(path, std::chrono::seconds(5)))
       << "扫描→入队→压缩→替换全链路未完成";
   scanner.Stop();
+}
+
+// 票 05 CP2 验收③端到端：压缩中途读命中 → Bump → 在途任务在切片边界止损、
+// temp 清净、日志留痕、旧任务不回写；Done 销记后重扫再入队，新任务正常完成。
+// 双闸门 hook 让每一步都确定性：idx0 卡在首片 RPC（在途窗口），idx1 卡在第二任务
+// 首片 RPC（给我们从容断言「旧任务未回写」的窗口）。
+TEST_F(CompressExecutorTest, ReadMidCompressCancelsTask) {
+  const std::string origin = MakeCompressible(9u << 20);  // 3 片，切片边界止损
+  const std::string path = WriteBlock(dir_, "hot.blk", origin);
+
+  std::mutex mu;
+  std::condition_variable cv;
+  bool entered0 = false, release0 = false, entered1 = false, release1 = false;
+  fake_.hook = [&](int idx) {
+    std::unique_lock<std::mutex> lk(mu);
+    if (idx == 0) {
+      entered0 = true;
+      cv.notify_all();
+      cv.wait(lk, [&] { return release0; });
+    } else if (idx == 1) {
+      entered1 = true;
+      cv.notify_all();
+      cv.wait(lk, [&] { return release1; });
+    }
+  };
+
+  ASSERT_TRUE(queue_.TryPush({path, CompressLevel::kShallow}));
+  ASSERT_TRUE(executor_.Start(1));
+  {
+    std::unique_lock<std::mutex> lk(mu);
+    ASSERT_TRUE(cv.wait_for(lk, std::chrono::seconds(5), [&] { return entered0; }))
+        << "worker 未进入在途 RPC";
+  }
+
+  // 压缩中途读：块还是生块 → 直通返回原始字节；命中即 Bump（CP1 机制）
+  ReadPath reader({&files_, &meta_});
+  std::string out;
+  ASSERT_EQ(reader.Read(path, 0, 100, &out), CompressErr::kOk);
+  EXPECT_EQ(out, origin.substr(0, 100));
+  ASSERT_EQ(meta_.Version(path), 1u);
+
+  ::testing::internal::CaptureStderr();
+  {
+    std::lock_guard<std::mutex> lk(mu);
+    release0 = true;
+  }
+  cv.notify_all();
+
+  // 取消完成 + Done 销记的确定性观测点：TryPush 成功（=重扫再入队），
+  // worker 取走第二任务并卡在 idx1
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (!queue_.TryPush({path, CompressLevel::kShallow})) {
+    ASSERT_LT(std::chrono::steady_clock::now(), deadline) << "Done 未销记（取消后占位泄漏）";
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  {
+    std::unique_lock<std::mutex> lk(mu);
+    ASSERT_TRUE(cv.wait_for(lk, std::chrono::seconds(5), [&] { return entered1; }));
+  }
+  const std::string logs = ::testing::internal::GetCapturedStderr();
+
+  // 四断言（③）：旧任务未回写（块仍是生块）、temp 清净、日志留痕、版本已变
+  EXPECT_FALSE(StartsWithMagic(path)) << "旧任务回写了已取消的块";
+  for (const auto& e : std::filesystem::recursive_directory_iterator(dir_)) {
+    EXPECT_EQ(e.path().extension(), ".blk") << "temp 残留: " << e.path();
+  }
+  EXPECT_NE(logs.find("compress cancelled by version change"), std::string::npos)
+      << "取消路径无日志留痕";
+  EXPECT_EQ(meta_.Version(path), 1u);
+
+  // 版本已变不妨碍新任务：放行 idx1，新任务采样新版本正常完成替换
+  {
+    std::lock_guard<std::mutex> lk(mu);
+    release1 = true;
+  }
+  cv.notify_all();
+  EXPECT_TRUE(WaitReplaced(path, std::chrono::seconds(5))) << "重扫的新任务未完成替换";
 }
 
 }  // namespace
