@@ -65,10 +65,6 @@ CompressErr ReadPath::ReadImpl(const std::string& block_path, std::uint64_t offs
     return CompressErr::kOk;
   }
 
-  // 已压缩：命中即 Bump——先于定位/解压/返回（m01768：等返回再 Bump，在途任务
-  // 可能已多发数片甚至通过 rename 前校验，白做功从「一片」放大到「整块」）
-  deps_.meta->Bump(block_path);
-
   FileHeader header{};
   std::vector<SliceEntry> entries;
   if (ParseHeader(reinterpret_cast<const std::uint8_t*>(head), head_len, &header, &entries) !=
@@ -76,6 +72,30 @@ CompressErr ReadPath::ReadImpl(const std::string& block_path, std::uint64_t offs
       ValidateEntryChain(entries) != CompressErr::kOk) {
     return CompressErr::kInvalidArg;  // 魔数命中但头/条目损坏：不猜、不部分解压
   }
+  // 解压闸门（票 05 ④）：只在真正要解压时持闸——解析失败/EOF 不占用。
+  // 抢不到即 kBusy（调用方稍后重试），不排队：排队会让内存随并发累积（§7.4）
+  const std::uint32_t limit = deps_.decompress_permits < 1 ? 1 : deps_.decompress_permits;
+  {
+    std::lock_guard<std::mutex> lk(permits_mu_);
+    if (permits_held_ >= limit) {
+      return CompressErr::kBusy;
+    }
+    ++permits_held_;
+  }
+  struct PermitRelease {  // 局部 RAII：出作用域（含异常栈展开）即归还
+    std::mutex& mu;
+    std::uint32_t& held;
+    ~PermitRelease() {
+      std::lock_guard<std::mutex> lk(mu);
+      --held;
+    }
+  } permit_release{permits_mu_, permits_held_};
+
+  // 命中即 Bump——先于定位/解压/返回（m01768：等返回再 Bump，在途任务可能已多发
+  // 数片甚至通过 rename 前校验，白做功从「一片」放大到「整块」）。
+  // 注意 Bump 在抢闸成功之后：kBusy 拒掉的读未真正服务，不该发取消信号
+  deps_.meta->Bump(block_path);
+
   // 逻辑视图以 origin_block_size 为准：offset 越界按 pread 语义截断
   if (offset >= header.origin_block_size) {
     return CompressErr::kOk;

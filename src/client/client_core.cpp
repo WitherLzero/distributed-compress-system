@@ -81,6 +81,7 @@ CompressErr ClientCore::Assemble(const Options& opts, IBlockCatalog* catalog) no
   ReadPath::Deps rd;
   rd.files = &impl_->files;
   rd.meta = &impl_->meta;
+  rd.decompress_permits = impl_->opts.read_decompress_permits;
   delete impl_->read_path;
   impl_->read_path = new (std::nothrow) ReadPath(rd);
   if (impl_->read_path == nullptr) {

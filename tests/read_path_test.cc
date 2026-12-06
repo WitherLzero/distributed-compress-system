@@ -8,8 +8,11 @@
 
 #include <butil/crc32c.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
+#include <thread>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -183,6 +186,57 @@ TEST_F(ReadPathTest, MissingBlockIsIoError) {
 TEST_F(ReadPathTest, NullOutRejected) {
   const std::string path = WriteRaw("raw.blk", Pattern(10));
   EXPECT_EQ(path_.Read(path, 0, 10, nullptr), CompressErr::kInvalidArg);
+}
+
+// ④：解压并发闸门——单 permit 下，持闸期间并发压缩读 kBusy（不排队），
+// 生块直通不受闸门影响；闸归还后读恢复。LZMA 深压块给持闸窗口（解压耗时 >> 轮询间隔）
+TEST_F(ReadPathTest, PermitGateBusyRawBypassAndRelease) {
+  const std::string origin(8 << 20, 'y');  // 8MB 高可压，LZMA 解压窗口 ~百 ms 级
+  const std::string deep = WriteCompressed("gated.blk", CompressLevel::kDeep, origin);
+  const std::string raw = WriteRaw("raw.blk", "plain");
+  ReadPath gated{{&files_, &meta_, 1}};  // 单 permit
+
+  std::atomic<bool> holder_done{false};
+  CompressErr holder_rc = CompressErr::kInternal;
+  std::thread holder([&] {
+    std::string out;
+    CompressErr rc;
+    do {  // kBusy 重试是闸门契约的一部分：抢不到稍后再来
+      rc = gated.Read(deep, 0, origin.size(), &out);
+    } while (rc == CompressErr::kBusy && !holder_done);
+    holder_rc = rc;
+    holder_done = true;
+  });
+
+  bool saw_busy = false;
+  bool raw_ok_while_held = false;
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (std::chrono::steady_clock::now() < deadline && !holder_done && !saw_busy) {
+    std::string out;
+    const CompressErr rc = gated.Read(deep, 0, 64, &out);
+    if (rc == CompressErr::kBusy) {
+      saw_busy = true;  // kBusy ⟺ holder 正持闸（本线程此刻不持闸）
+      EXPECT_EQ(gated.Read(raw, 0, 5, &out), CompressErr::kOk);  // 直通不闸
+      raw_ok_while_held = true;
+    }
+  }
+  holder.join();
+  EXPECT_TRUE(saw_busy) << "解压持闸期间并发读应被 kBusy 拒绝";
+  EXPECT_TRUE(raw_ok_while_held);
+  EXPECT_EQ(holder_rc, CompressErr::kOk);
+
+  std::string out;  // 闸已归还：读恢复
+  ASSERT_EQ(gated.Read(deep, 0, 64, &out), CompressErr::kOk);
+  EXPECT_EQ(out, origin.substr(0, 64));
+}
+
+// permits <1 按 1 钳制：不锁死、正常可读
+TEST_F(ReadPathTest, ZeroPermitsClampToOne) {
+  const std::string path = WriteCompressed("c.blk", CompressLevel::kShallow, "hello clamp");
+  ReadPath zero{{&files_, &meta_, 0}};
+  std::string out;
+  ASSERT_EQ(zero.Read(path, 0, 5, &out), CompressErr::kOk);
+  EXPECT_EQ(out, "hello");
 }
 
 }  // namespace

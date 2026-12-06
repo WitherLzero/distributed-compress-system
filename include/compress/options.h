@@ -13,6 +13,9 @@ struct Options {
   // 冷数据扫描周期：默认 1 天（第 4 课反馈定稿）——触发阈值是天级（7/14 天），
   // 扫描粒度与阈值同量级即可，无需高频遍历元数据（§3.1.3）；联调/测试显式调小。
   int scan_interval_sec = 86400;
+  // 解压并发闸门（票 05）：同时在解压的读请求上限，超出即 kBusy 由调用方稍后重试。
+  // 每 permit 峰值 ≈ 2×切片（packed+plain）≈ 8MB，默认 4 ≈ 32MB 封顶（§7.4 预算）
+  std::uint32_t read_decompress_permits = 4;
   std::uint64_t cold_shallow_age_sec = 7 * 86400;   // 浅压触发：距最后访问 ≥ 7 天且未压缩
   std::uint64_t cold_deep_age_sec = 14 * 86400;     // 深压触发：≥ 14 天且当前浅压态
   double min_saving_ratio = 0.10;  // 整块节省率阈值，低于则放弃压缩（§5.4）
