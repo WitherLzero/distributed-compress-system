@@ -11,7 +11,11 @@ namespace compress {
 
 struct BlockMeta {
   std::string path;         // 块文件路径
-  std::uint64_t atime_sec;  // 最后一次访问时间（Unix 秒）——冷热判定
+  // 最后一次访问时间（Unix 秒）——冷热判定的唯一输入。
+  // atime 真相由宿主账本供给（§3.1.3）：真实宿主从自己的内存 block 索引/访问
+  // 流水记账，不读文件系统 stat。实现本接口时禁止照抄 mock 的 stat-atime 形态——
+  // noatime 挂载下读对 atime 不可见，热块会被误判为冷（票 06 CP1 设计挑战-1 裁决）。
+  std::uint64_t atime_sec;
   std::uint64_t mtime_sec;  // 内容最后修改时间（Unix 秒）——文件指纹：本系统任何
                             // 内容变化都是换新文件（temp+rename），mtime 必变
 };

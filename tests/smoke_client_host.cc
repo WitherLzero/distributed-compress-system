@@ -33,8 +33,10 @@ namespace {
 volatile std::sig_atomic_t g_stop = 0;  // 信号处理器只写它（async-signal-safe 纪律）
 extern "C" void OnStopSignal(int) { g_stop = 1; }
 
-// mock datanode 的块索引：目录快照（stat atime/mtime）。真实宿主换成其内存 block 索引。
-// 跳过点开头文件（.tmp 临时目录/隐藏文件不是块）；atime 真相由宿主账本供给（§3.1.3）。
+// mock datanode 的块索引：目录快照（stat atime/mtime）——仅为测试简化（§3.1.3 的
+// 真实形态是宿主账本，读请求经宿主记账，不读 stat）。禁止照抄到真实宿主：noatime
+// 挂载下 stat atime 永不随读更新，热块会被误判为冷（票 06 CP1 设计挑战-1 裁决）。
+// 跳过点开头文件（.tmp 临时目录/隐藏文件不是块）。
 class DirectoryCatalog final : public compress::IBlockCatalog {
  public:
   explicit DirectoryCatalog(std::string dir) : dir_(std::move(dir)) {}
