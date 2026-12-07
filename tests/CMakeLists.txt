@@ -96,6 +96,10 @@ target_link_libraries(smoke_query PRIVATE compress_proto BRPC::brpc)
 add_executable(smoke_client_probe smoke_client_probe.cc)
 target_link_libraries(smoke_client_probe PRIVATE compress_client)
 
+# ç¥¨ 06 CP1ï¼ä¸æ¹èè°å®¿ä¸»ï¼mock datanode=ç®å½+stat ééå¨ï¼å¶ä½å¨çï¼
+add_executable(smoke_client_host smoke_client_host.cc)
+target_link_libraries(smoke_client_host PRIVATE compress_client)
+
 # CP6：心跳负载取样（CPU 增量 / MEM 余量，reader 注入可测）
 add_executable(load_sampler_test load_sampler_test.cc)
 target_include_directories(load_sampler_test PRIVATE ../src/server)
@@ -116,6 +120,14 @@ set_tests_properties(multi_instance_smoke PROPERTIES
 add_test(NAME client_sync_smoke
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/smoke_client_sync.sh --build-dir ${CMAKE_BINARY_DIR})
 set_tests_properties(client_sync_smoke PROPERTIES
+  ENVIRONMENT "SMOKE_FAST=1"
+  TIMEOUT 120
+  LABELS smoke)
+
+# 票 06 CP1：三方联调主链路（真 master+2 server+真 client 宿主，mock 仅块存储目录）
+add_test(NAME client_pipeline_smoke
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/smoke_client_pipeline.sh --build-dir ${CMAKE_BINARY_DIR})
+set_tests_properties(client_pipeline_smoke PROPERTIES
   ENVIRONMENT "SMOKE_FAST=1"
   TIMEOUT 120
   LABELS smoke)
