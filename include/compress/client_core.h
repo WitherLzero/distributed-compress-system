@@ -33,6 +33,8 @@ class ClientCore {
   void Shutdown() noexcept;
   // 读路径（票 05）：pread 语义读取块数据；未压缩直通、已压缩本地解压，
   // 命中即 Bump 版本（在途压缩任务止损，§3.1.4）。未 Assemble 返 kWrongState。
+  // data_id 即块文件路径（票 06 验收⑦ 裁定）：块 ID→路径翻译归宿主账本/集成层，
+  // client 不按 data_dir 反解块 ID（宿主内部结构不进 client）。
   CompressErr Read(const std::string& data_id, std::uint64_t offset,
                    std::uint64_t len, std::string* out) noexcept;
 

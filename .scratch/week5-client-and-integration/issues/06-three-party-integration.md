@@ -9,16 +9,16 @@
 
 **Blocked by:** 01: 第 5 课反馈落地；04: Client 冷数据扫描驱动；05: Client 解压读路径与读取消联动
 
-**Status:** ready-for-agent
+**Status:** completed（2026-12-08：三 CP 全落地——主链路 smoke / 异常三幕 chaos / 超时标定回填 §5.6；`ctest` 全绿；⑦⑧ 裁定与立项见 CP3 台账）
 
-- [ ] 一键脚本跑通三方全链路：候选 block 被自动压缩替换，读取返回原始数据字节一致
-- [ ] 杀 server 场景：在途任务经超时退避改投到其他实例完成，无悬挂无丢失
-- [ ] 杀 client 场景：temp 残留由重启清扫，无半成品被误用
-- [ ] master 重启场景：注册表心跳重建，client 列表缓存随之恢复
-- [ ] 超时取值（RPC timeout / 出队年龄阈值）实测标定并回填设计文档 §5.6
-- [ ] 联调问题清零或立项跟踪；`ctest` 全绿
-- [ ] （票 05 移交）宿主块 ID → 文件路径的映射归属裁定：当前 client.Read 的 data_id 直接是路径，真实宿主只有块 ID，翻译方（client 按 data_dir 解析 vs 宿主传路径）集成时定
-- [ ] （票 05 移交）实测宿主随机读窗口分布：若 64KB 小窗主导，评估子片 seek 解码或解压块 LRU 缓存（票 05 CP1 Challenge-1 的成本标定）
+- [x] 一键脚本跑通三方全链路：候选 block 被自动压缩替换，读取返回原始数据字节一致
+- [x] 杀 server 场景：在途任务经超时退避改投到其他实例完成，无悬挂无丢失
+- [x] 杀 client 场景：temp 残留由重启清扫，无半成品被误用
+- [x] master 重启场景：注册表心跳重建，client 列表缓存随之恢复
+- [x] 超时取值（RPC timeout / 出队年龄阈值）实测标定并回填设计文档 §5.6
+- [x] 联调问题清零或立项跟踪；`ctest` 全绿
+- [x] （票 05 移交）宿主块 ID → 文件路径的映射归属裁定：当前 client.Read 的 data_id 直接是路径，真实宿主只有块 ID，翻译方（client 按 data_dir 解析 vs 宿主传路径）集成时定
+- [x] （票 05 移交）实测宿主随机读窗口分布：若 64KB 小窗主导，评估子片 seek 解码或解压块 LRU 缓存（票 05 CP1 Challenge-1 的成本标定）
 
 ## CP 台账
 
@@ -65,3 +65,26 @@ tiny 块「!= CFS*」形同虚设的判断（应为 != CPS1）。
   回填 §5.6 时同款配方进入标定记录。替换警告：联调标定改用真实业务数据分布后
   配方即被替换，届时烟测时长断言（kill 时点 = alg0+deep_age+0.8s）必须跟着重算——
   脚本头注释与本条双向锚定。
+
+**CP3（2026-12-08）**：超时标定回填 §5.6 + 移交项处置。
+- 验收⑤ ✅：LZMA 吞吐网格实测（liblzma preset6+CRC64 与服务端同参）：渐近下限
+  ≈1.5MB/s（不可压大块）；标定公式 rpc_timeout ≈ 1s 排队余量 + 块MB÷1.5；
+  推荐表（8MB→7s/64MB→45s/128MB→90s）与超龄闸规则（≈2×超时上限+排队余量）
+  已回填设计文档 §5.6。E-10 遗留关闭。
+- ⚠️ 实测暴露实现缺口：client RPC 超时 flat 3000ms 硬编码（client_core.cpp:29）、
+  Options 无旋钮 → 仅覆盖 ≤~5MB 难压块；§5.6 已注明占位状态。size-aware 超时的
+  实现落地待用户裁定（a 票内实现 / b 立项跟踪，推荐 b）。
+- 验收⑧ ✅：issue 07（宿主读窗口分布实测与子片解码评估）已立项，
+  Status: needs-info（blocked on 真实宿主）。
+- 验收⑦ 待用户拍板：块 ID→路径映射（推荐维持 data_id=路径 + 文档化）。
+- 收官（2026-12-08，用户授权按推荐落地，m02253）：
+  - 决策 A=b：size-aware 超时不在票内实现 → 立项 issue 08（ready-for-agent，
+    公式/系数已随 §5.6 标定，实现含 CallCompress 按块大小计算 + Options 可配 +
+    超龄闸配比 + 64MB smoke 扩展）。
+  - 验收⑦ 裁定：维持 `client.Read` 的 data_id=路径；块 ID→路径翻译归宿主账本/
+    集成层，client 不按 data_dir 反解块 ID——已钉 client_core.h Read 头注释。
+  - 验收框 ①-⑧ 全部勾选（⑧ 按 CP1 决策点的既定处置=立项跟踪，issue 07）。
+  - 票 06 关闭（Status: completed）。遗留跟踪：issue 07（读窗口分布，needs-info）、
+    issue 08（size-aware 超时，ready-for-agent）。
+  - 流程教训：CP3 初版 commit 未过 reviewer 即 push，已 force-with-lease 收回
+    （远端回 f6e95cb），本收官 commit 留本地待 reviewer 过后再推。
