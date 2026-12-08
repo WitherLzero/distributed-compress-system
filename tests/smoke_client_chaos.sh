@@ -84,6 +84,7 @@ start_server() {  # start_server <tag>
 # 慢深压块：2MB 全 A（LZ4/LZMA 都秒压、撑起收益）+ 3MB 随机（拖慢 LZMA 出窗口）。
 # 收益两种算法均 ≈40%（≥10% 门）；LZMA preset6 ≈1.7s < 3s client 超时。
 # （初版用 every-4th 字节置 A：LZMA 收益 24% 但 LZ4 最短匹配 4 字节吃不到 → 浅压无收益跳过，已废）
+# 配方正式条目见票 06 CP2 台账 Challenge-1 裁决；换真实数据分布时 kill 时点断言须重算。
 gen_slow_block() {  # gen_slow_block <path>
   local fast=$((2*1024*1024)) rand=$((3*1024*1024))
   { head -c "$fast" /dev/zero | tr '\000' 'A'; head -c "$rand" /dev/urandom; } > "$1"
