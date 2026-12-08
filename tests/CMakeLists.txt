@@ -131,3 +131,11 @@ set_tests_properties(client_pipeline_smoke PROPERTIES
   ENVIRONMENT "SMOKE_FAST=1"
   TIMEOUT 120
   LABELS smoke)
+
+# 票 06 CP2：异常三幕（杀 server 改投 / 杀 client 清扫 / master 重启恢复）
+add_test(NAME client_chaos_smoke
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/smoke_client_chaos.sh --build-dir ${CMAKE_BINARY_DIR})
+set_tests_properties(client_chaos_smoke PROPERTIES
+  ENVIRONMENT "SMOKE_FAST=1"
+  TIMEOUT 180
+  LABELS smoke)

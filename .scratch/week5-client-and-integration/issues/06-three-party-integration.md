@@ -37,3 +37,20 @@ tiny 块「!= CFS*」形同虚设的判断（应为 != CPS1）。
 供给，禁止照抄 mock stat 形态」；② DirectoryCatalog 类注释同警告；③ 设计文档
 §8.2 上游依赖行注明 mock 形态与测试卷 relatime 要求。本机测试不受影响
 （WSL2 默认 relatime），严重度=判断型（生产部署约束）。
+
+**CP2（2026-12-08）**：异常三幕 tests/smoke_client_chaos.sh + ctest client_chaos_smoke。
+三幕全自动机器断言（轮询 alg 字节 + 退出码 + 读回字节一致），整轮 ≈100s，`ctest -L smoke` 4/4 绿。
+- 幕一（验收②）：仅 server#1 时深压在途 kill -9 → 改投新起 server#2 → 读回一致。
+  在途证据=kill 时刻 alg≠1；server#1 已死，完成只能经 server#2（kTimeout/kConnRefused
+  同走 §5.3 退避重选，不区分 errno）。
+- 幕二（验收③）：深压在途 kill -9 宿主 → 重启 Start() 清扫 temp → 任务重跑、读回一致。
+  实测 RPC 在途期被杀 temp 真实残留=0（temp 在 RPC 返回后才创建），另种植同形态残留
+  钉死清扫断言。
+- 幕三（验收④）：kill -9 master → 宿主吃旧缓存完成深压（kill 后 smoke_query 确认
+  master 不可达）→ 同端口复活 → server 心跳重注册（注册表回 2）→ 读回一致。
+- 数据设计教训：在途窗口块初版「每 4 字节置 A」——LZMA 收益 24% 但 LZ4 最短匹配
+  4 字节吃不到单字节重复 → 浅压 kNoGain 永不写回，深压无从触发（首跑 FAIL alg=74
+  即此）。改「2MB 全 A + 3MB 随机」拼接：两算法收益均 ≈40%，LZMA preset6 ≈1.7s
+  < 3s client 超时（client_core.cpp:29 硬编码 3000ms）。/proc/self/io 在 WSL2 不存在
+  （ENOENT）→ 弃 io 触发器，改时间触发（alg0+deep_age+0.8s）。
+- Challenge：无新增（数据设计迭代属测试实现细节，非设计裁决）。
