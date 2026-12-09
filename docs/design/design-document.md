@@ -648,6 +648,8 @@ const char* Version() noexcept;       // 宿主启动时校验兼容性
 | Read | 透明读取：未压缩直接读；压缩文件按条目定位切片、解压后填充。缓冲不足时 `*out_len` 带回所需容量返回 `kBufSmall`，宿主扩容重调；语义对齐 POSIX `pread`，多线程可并发 |
 | Shutdown | 排空在途任务、join 全部库内线程、释放；幂等，返回后可析构 |
 
+> 实现形态以 [ADR-0005 实施回填](../adr/0005-client-interface-cpp.md) 为准：入口类 `compress::ClientCore`（无 Client 门面），装配为 `Assemble(Options, IBlockCatalog*) → Start()` 显式两步，`Read` 为 `std::string*` 出参。上方代码块保留定稿记录作历史。
+
 #### 6.2.2 错误码与取舍原则
 
 | 错误码 | 含义 | 宿主应对 |
@@ -656,7 +658,7 @@ const char* Version() noexcept;       // 宿主启动时校验兼容性
 | `kInvalidArg` | 参数非法 | 修调用方 |
 | `kWrongState` | 调用顺序错（未 Start 就 Read） | 修调用方 |
 | `kIo` | 本地文件系统错误 | 记日志/告警 |
-| `kBufSmall` | 缓冲不足，`*out_len` 已带回所需大小 | 扩容重调一次 |
+| `kBufSmall` | 缓冲不足，`*out_len` 已带回所需大小 | 扩容重调一次（as-built：宿主边界不可达，枚举保留、内部 ICodec 缝在用，见 ADR-0005 实施回填） |
 | `kBusy` | 解压通道饱和 | 稍后重试 |
 
 取舍原则：凡有明确内部重试策略且不改变读语义的失败（master 不可达、server 拒绝、退避重选、temp 残留清理），一律库内消化、不上抛。
@@ -665,7 +667,7 @@ const char* Version() noexcept;       // 宿主启动时校验兼容性
 
 1. **接口 `noexcept`**：库内异常在边界统一 catch 转 `CompressErr`——一个库内 bug 不应 terminate 宿主进程；
 2. **库内禁止 `DEFINE_*`（gflags）**：gflags 注册表是进程级全局且扁平无命名空间，库在 dlopen 时注册与宿主冲突即 abort，且库 flag 只能经宿主命令行传入，构成对宿主启动契约的隐式耦合。gflags 仅用于带 `main()` 的二进制（master / server / mock_datanode），库配置一律经 `Options` 注入；
-3. **内存所有权单向**：宿主侧内存只进不出——`Read` 的 buf 由宿主分配、库只写入；
+3. **内存所有权单向**（as-built 方向反转：库分配 `std::string` 出参 → 宿主接收，void* buf 的宿主侧失败模式整类消除；裁决见 ADR-0005 实施回填）：任何形态下宿主内存不被库持有；
 4. **零 dlopen 期静态初始化**：全部装配收进显式 `Create`。
 
 #### 6.2.4 内部测试缝

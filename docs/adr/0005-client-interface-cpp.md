@@ -1,6 +1,6 @@
 # ADR-0005: compress_client 对外接口回退为 C++ 接口
 
-- **Status**: Accepted（2026-11-03 第 3 课导师反馈确认方向；**2026-11-07 接口形态经 issue 02-A 讨论定稿**，见「已定接口形态」节）
+- **Status**: Accepted（2026-11-03 第 3 课导师反馈确认方向；**2026-11-07 接口形态经 issue 02-A 讨论定稿**，见「已定接口形态」节；**2026-12-09 实施回填（as-built）**，见末节）
 - **Date**: 2026-11-03
 - **Deciders**: 导师（第 3 课会议）+ 林昕祺（学员）
 
@@ -75,6 +75,43 @@ const char* Version() noexcept;       // 宿主启动时校验兼容性
 
 - 失去"跨编译器/跨语言即插即用"的属性——若宿主为异构语言，需要额外包装层；
 - 接口变更需要与宿主同步编译（同语言下为常规操作）。
+
+## 实施回填（as-built，2026-12-09，PR #4 review 裁决）
+
+实现事实与「已定接口形态」存在漂移。裁决：**以实现为准、本节回填入档**；漂移不构成违规——四条接口纪律的实质全部达成（见末节核对），且实现已被 130+ 测试钉死为事实合同。定稿记录保留原貌作历史。
+
+### 实现事实
+
+- 入口类为 `compress::ClientCore`（`include/compress/client_core.h`）；**无 `compress::client::Client` 门面**。设计文档曾规划门面转发层（§6.2.1 上方），按票 03 CP1 Challenge-2 同逻辑裁掉：零行为收益的翻译壳，不建。
+- 装配为显式两步 `Assemble(const Options&, IBlockCatalog*) → Start()`，替代 `static Create(opts, unique_ptr*)`。新增 `IBlockCatalog` 宿主契约（`include/compress/block_catalog.h`）：宿主经回调供给块元信息快照（`Snapshot()`，值语义返回），清单内存与 atime 真相归宿主账本——这是设计文档 §3.1.3「进程内存清单、不遍历文件系统」纪律的必答题，定稿时未回答，实现阶段补完（非随意加戏）。
+- `Read(data_id, offset, len, std::string* out)`：**string 出参**，替代 `void* buf + cap + out_len` 的 pread 形态。
+
+### Read 形态裁决（review Challenge-2 二选一：维持 string 出参）
+
+1. **容量协商在格式层被消灭，而非转嫁宿主**：切片原始长度由文件头定长推导（`i × slice_size`，ADR-0006），解压前缓冲尺寸已知（读路径按 `slice_origin` 精确分配，read_path.cpp）。pread 形态最难的「容量从哪来」在库内已解决且测过；在宿主边界重推一遍 = 出错面不变、实现次数 ×N。
+2. **错误面收敛**：宿主可见错误码全为状态/参数/IO 类；容量类（kBufSmall/kBusy 一族）内化消化。
+3. **所有权仍单向**：库分配 → 宿主接收（string*），void* buf 的宿主侧失败模式（缓冲生命周期/cap 算错/部分填充误读）整类消除。设计文档 §6.2.3③ 方向反转、纪律实质不变。
+4. **已兑现资产**：Assemble 注入 IBlockCatalog（与库内部 IRpcAdapter/RemoteFileAccessor 三缝）是 22 组测试 + chaos 三幕无宿主可跑的直接前提。
+5. **代价记账**：string 出参多一次窗口拷贝；GB 级读窗有翻倍扩容毛刺（本系统读窗为 datanode 块读，相对解压 CPU 为噪音）。**重新入场条件**：出现零拷贝/宿主池化缓冲硬需求（io_uring 注册缓冲一类）时，pread 形态连同 Version() 容量协商一起重新设计，并升级本 ADR。
+
+### kBufSmall 分层归属（review「死码」判定修正）
+
+pread 形态缺席宿主边界 ≠ kBufSmall 死码。三层活用法：①ICodec 缝压缩侧容量协商（server worker slack 估算失败 → kBufSmall 精确报容量 → 扩容重调）；②ICodec 解压侧裸指针契约原语；③头部解析截断信号（区分「缓冲不足」与「数据损坏」）。枚举保留；宿主经 Read 边界不可达。
+
+### IBlockCatalog 宿主契约形态（review Challenge-1）
+
+回调式供给（参照 leveldb Env）：宿主实现 `Snapshot()` 返回全量块元信息副本（值语义），进程内清单由宿主账本持有；client 不遍历文件系统、不读 stat-atime。noatime 退化场景：mock 形态测试卷文件系统须挂 relatime（保证 atime 随读更新）；真实宿主走内存账本，不受影响。
+
+### Version()
+
+定稿冻结的 `const char* Version() noexcept` 实现曾缺失，随符号可见性收口（review I1，同一 PR）回填：导出白名单 = ClientCore + IBlockCatalog + Version 一小组，详见 `src/client/CMakeLists.txt`。
+
+### 接口纪律达成核对
+
+1. **接口 noexcept**：达成（ReadPath::Read「铁壳软心」同纪律贯穿库边界）。
+2. **库内禁 gflags**：达成（库内零 DEFINE_*）；可见性收口后 brpc/gflags 符号不再泄漏出动态符号表，gflags 双注册场景彻底消除。
+3. **pread 对齐**：未采纳，见上裁决（协商在格式层消灭）。
+4. **零 dlopen 期静态初始化**：达成（显式 Assemble + Start 两步装配）。
 
 ## 关联
 
