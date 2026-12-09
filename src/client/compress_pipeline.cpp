@@ -132,7 +132,10 @@ CompressPipeline::Result CompressPipeline::ProcessOneImpl(const std::string& blo
 
   // 2+3. 选点 + 逐切片串行 RPC（§3.1.3）；RPC 失败退避重选重试（§5.3）——
   // 原料 buffer 全程复用，任何重试不得二次读盘（§3.1.4）
-  const std::size_t n = static_cast<std::size_t>((size + deps_.slice_size - 1) / deps_.slice_size);
+  // PR#4 review Sp3：切片定长钉死 kDefaultSliceSize——Deps 可配字段已删（写出读不回的双源真值地雷）；
+  // 格式真要变切片属版本升级，不是运行时旋钮
+  const std::size_t n =
+      static_cast<std::size_t>((size + kDefaultSliceSize - 1) / kDefaultSliceSize);
   std::vector<SliceEntry> entries(n);
   std::vector<std::string> chunks(n);
   std::uint64_t total_comp = 0;
@@ -151,9 +154,9 @@ CompressPipeline::Result CompressPipeline::ProcessOneImpl(const std::string& blo
     total_comp = 0;  // 本轮重新累计（上轮可能有在途切片残骸）
     bool round_ok = true;
     for (std::size_t i = 0; i < n; ++i) {
-      const std::uint64_t off = i * deps_.slice_size;
+      const std::uint64_t off = i * kDefaultSliceSize;
       const std::size_t len =
-          static_cast<std::size_t>(deps_.slice_size < size - off ? deps_.slice_size : size - off);
+          static_cast<std::size_t>(kDefaultSliceSize < size - off ? kDefaultSliceSize : size - off);
       ::compress::system::CompressRequest req;
       req.set_data_id(block_path);
       req.set_origin_len(len);
@@ -257,9 +260,9 @@ CompressPipeline::Result CompressPipeline::ProcessOneImpl(const std::string& blo
     }
     verified = true;
     for (std::size_t i = 0; verified && i < n; ++i) {
-      const std::uint64_t off = i * deps_.slice_size;
+      const std::uint64_t off = i * kDefaultSliceSize;
       const std::size_t len =
-          static_cast<std::size_t>(deps_.slice_size < size - off ? deps_.slice_size : size - off);
+          static_cast<std::size_t>(kDefaultSliceSize < size - off ? kDefaultSliceSize : size - off);
       std::vector<std::uint8_t> out(len);
       std::size_t out_len = 0;
       if (codec->Decompress(reinterpret_cast<const std::uint8_t*>(back.data()) +

@@ -720,7 +720,7 @@ struct SliceEntry {
                                 // （业界通例：RocksDB BlockHandle{offset,size}、Parquet ColumnChunk.file_offset、
                                 //  ZIP central directory；无偏移索引的 LZ4/Zstd frame 只能顺序解压，是反面印证）
     uint32_t compressed_len;    // 压后长度：取数长度
-    uint32_t crc32;             // 切片原始字节的 CRC32：解压后比对，覆盖压缩/网络/解压全链路
+    uint32_t crc32;             // 切片原始字节的 CRC32C（Castagnoli，butil::crc32c 实算；PR#4 review S6 对齐命名）：解压后比对，覆盖压缩/网络/解压全链路
                                 // （gzip 式端到端校验；校验压后数据拦不住解压器 bug 的错误输出）
 };
 // 原始侧偏移不存、恒可推导：origin_offset = 条目序号 × slice_size（定长切片，

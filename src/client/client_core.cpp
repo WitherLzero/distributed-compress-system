@@ -42,6 +42,9 @@ struct ClientCore::Impl {
 ClientCore::ClientCore() : impl_(new (std::nothrow) Impl()) {}
 
 ClientCore::~ClientCore() {
+  if (impl_ == nullptr) {
+    return;  // PR#4 review S3：构造期 nothrow new 失败，以下成员访问皆 UB
+  }
   Shutdown();
   delete impl_->read_path;
   delete impl_->pipeline;
@@ -74,6 +77,8 @@ CompressErr ClientCore::Assemble(const Options& opts, IBlockCatalog* catalog) no
   deps.temp_dir = opts.temp_dir;
   impl_->pipeline = new (std::nothrow) CompressPipeline(deps);
   if (impl_->pipeline == nullptr || impl_->syncer == nullptr) {
+    // PR#4 review S3：旧件已拆除而新件缺失，陈旧的 assembled=true 会带 nullptr 成员闯 Start()
+    impl_->assembled = false;
     return CompressErr::kInternal;
   }
   impl_->executor.Init(&impl_->queue, impl_->pipeline);
@@ -85,6 +90,7 @@ CompressErr ClientCore::Assemble(const Options& opts, IBlockCatalog* catalog) no
   delete impl_->read_path;
   impl_->read_path = new (std::nothrow) ReadPath(rd);
   if (impl_->read_path == nullptr) {
+    impl_->assembled = false;  // 同上：read_path 已先行拆除，Read() 必须被拦
     return CompressErr::kInternal;
   }
   impl_->assembled = true;
@@ -109,8 +115,25 @@ CompressErr ClientCore::Start() noexcept {
       std::filesystem::remove(ent.path(), ec);
     }
   }
-  if (!impl_->syncer->Start() || !impl_->executor.Start() || !impl_->scanner.Start()) {
-    Shutdown();
+  // PR#4 review S1+S2：noexcept 边界内捕获子组件线程构造异常（std::system_error 逃逸即
+  // terminate 宿主进程，§6.2.3①红线）；失败分支按启动逆序停已启动组件——原实现调
+  // Shutdown() 回滚，但其守卫 !started 在此刻恒真，回滚是空操作，靠析构兜底。
+  try {
+    if (!impl_->syncer->Start()) {
+      return CompressErr::kInternal;  // syncer 未起，无回滚负担
+    }
+    if (!impl_->executor.Start()) {
+      impl_->syncer->Stop();
+      return CompressErr::kInternal;
+    }
+    if (!impl_->scanner.Start()) {
+      impl_->executor.Shutdown();
+      impl_->syncer->Stop();
+      return CompressErr::kInternal;
+    }
+  } catch (...) {
+    impl_->executor.Shutdown();  // noexcept 幂等：未 Start 时直接返回
+    impl_->syncer->Stop();       // noexcept 幂等：未 Start 时直接返回
     return CompressErr::kInternal;
   }
   impl_->started = true;

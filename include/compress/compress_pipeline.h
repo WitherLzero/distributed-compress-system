@@ -27,7 +27,6 @@ class CompressPipeline {
     BlockMetaView* meta;           // 版本号比对（不拥有）
     std::string temp_dir;          // AtomicReplacer 临时目录；空 = <目标目录>/.tmp/
     double min_saving_ratio = 0.10;          // §5.4 整块节省率阈值（按落盘总字节）
-    std::size_t slice_size = 4 * 1024 * 1024;  // 切片定长（§6.1.4）
     int max_attempts = 3;            // RPC 失败重试上限（含首发，§5.3 退避重选）
     std::uint32_t backoff_ms = 100;  // 退避初值，逐次 ×2，封顶 2s
   };
