@@ -88,3 +88,19 @@ tiny 块「!= CFS*」形同虚设的判断（应为 != CPS1）。
     issue 08（size-aware 超时，ready-for-agent）。
   - 流程教训：CP3 初版 commit 未过 reviewer 即 push，已 force-with-lease 收回
     （远端回 f6e95cb），本收官 commit 留本地待 reviewer 过后再推。
+
+**PR #4 review 第一轮（2026-12-09，三轴 + archify，reviewer comment 归档于 PR #4）**：
+- 直接修（用户 m02377 授权，本轮 commit）：S1+S2（`ClientCore::Start()` noexcept
+  内捕获子组件线程构造异常 + 失败分支按启动逆序停已启动组件，原 Shutdown 回滚空转）、
+  S3（dtor `impl_` 守卫 + Assemble 失败路径 `assembled=false` 防陈旧 true 带空件）、
+  Sp3（删 `Deps.slice_size`，写读同钉 `kDefaultSliceSize`——票 03 CP2 Challenge-1
+  修消费端后的供给侧封口）、S4（executor WorkerLoop 结果落 LOG(ERROR/WARNING)，
+  issue 09 指标化前的先行观测面）、S6（CRC32C 文档对齐）。
+- 记账：issue 10（读路径 fd 缓存，I2）、issue 11（versions_ 无界增长，I3）、
+  issue 12（容量旋钮+容量数学，I4）；S5（include 三职混住）归 issue 04 欠账区（架构轮）。
+- 待用户拍板（二轮讨论）：Sp1（ADR-0005 回填 vs 收敛实现，含 Challenge-1/2
+  IBlockCatalog 契约与 Read 形态）、I1/Challenge-3（符号可见性 6657 导出：本 PR 修
+  vs 立票）、S7（Read 未 Start 语义）、Sp2/Challenge-4（Options 拆分时机）、
+  Challenge-5（读可用性优先设计意图注记）。
+- 正向确认（reviewer）：控制面/数据面代码层分离成立（src/client 不依赖
+  master/server，模块图无环）；三缝可测；ctest 22/22 复跑绿。
