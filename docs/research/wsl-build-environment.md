@@ -95,3 +95,25 @@ cmake --build build -j"$(nproc)"
 - [x] LZ4/LZMA 系统包版本已确认可用（`liblz4-dev` / `liblzma-dev`）
 - [x] agent 经 `wsl.exe -d Ubuntu-22.04 -- bash -lc "..."` 可免密执行编译（external-systems.md §5.5）；已配 `rynnli` NOPASSWD sudo
 - [x] 仓库已建 GitHub private remote（https://github.com/WitherLzero/distributed-compress-system），WSL 侧克隆 `~/projects/distributed-compress-system`（2026-11-01）
+
+## 7. 补充（2026-12-09）：客户端 .so 符号防火墙需要 PIC 版静态 gflags
+
+背景见 ADR-0005 纪律 2 与 PR #4 review I1/C3：`libcompress_client.so` 内嵌 brpc，
+gflags 若用系统共享 `libgflags.so`（进程级唯一 flag 注册表），宿主再内嵌 brpc 即双注册 abort。
+修法 = gflags 静态内嵌进 .so + 链接期 `--exclude-libs,ALL`（注册表私有）。
+但系统 `libgflags-dev` 的 `libgflags.a` **未带 -fPIC**，链进 .so 报
+`relocation R_X86_64_PC32 against 'stderr' ... recompile with -fPIC`。
+
+```bash
+# deps 目录按 brpc 同模式源码构建（版本与系统一致 2.2.2，ABI 对齐）：
+cd ~/deps && git clone --depth 1 --branch v2.2.2 https://github.com/gflags/gflags.git gflags-src
+cmake -S gflags-src -B gflags-build -DCMAKE_BUILD_TYPE=Release \
+    -DBUILD_SHARED_LIBS=OFF -DBUILD_STATIC_LIBS=ON \
+    -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+    -DCMAKE_INSTALL_PREFIX=/home/rynnli/deps/gflags
+cmake --build gflags-build -j$(nproc) && cmake --install gflags-build
+# 产物：~/deps/gflags/lib/libgflags.a（PIC）；FindBRPC.cmake 的 BRPC_GFLAGS_STATIC_LIBRARY 优先在此查找
+```
+
+验收口径：`readelf -d libcompress_client.so | grep -c gflags` = 0；
+`nm -D --undefined-only` 无 gflags 符号；动态导出总数 16（白名单）且第三方泄漏 0。

@@ -23,12 +23,20 @@ find_library(BRPC_SSL_LIBRARY NAMES ssl)
 find_library(BRPC_CRYPTO_LIBRARY NAMES crypto)
 find_library(BRPC_Z_LIBRARY NAMES z)
 find_library(BRPC_PROTOC_LIBRARY NAMES protoc)
+# ADR-0005 纪律 2：凡以库形态（libcompress_client.so）消费 brpc 的场合，gflags 必须静态内嵌——
+# 共享 libgflags 只有一张进程级 flag 注册表，.so 内嵌的 brpc 与宿主内嵌的 brpc 都会注册同名
+# flag → 双注册 abort（client_core_test 曾实测触发）。静态内嵌 + --exclude-libs 后注册表私有，
+# 与宿主彻底解耦。二进制（master/server/测试）内嵌静态 gflags 同样无害。
+find_library(BRPC_GFLAGS_STATIC_LIBRARY NAMES libgflags.a
+    HINTS /home/rynnli/deps/gflags/lib /usr/local/lib /usr/lib/x86_64-linux-gnu
+)
 
 include(FindPackageHandleStandardArgs)
 find_package_handle_standard_args(BRPC
     REQUIRED_VARS BRPC_LIBRARY BRPC_INCLUDE_DIR
                   BRPC_LEVELDB_LIBRARY BRPC_SSL_LIBRARY
                   BRPC_CRYPTO_LIBRARY BRPC_Z_LIBRARY
+                  BRPC_GFLAGS_STATIC_LIBRARY
 )
 
 if(BRPC_FOUND AND NOT TARGET BRPC::brpc)
@@ -37,7 +45,7 @@ if(BRPC_FOUND AND NOT TARGET BRPC::brpc)
         IMPORTED_LOCATION "${BRPC_LIBRARY}"
         INTERFACE_INCLUDE_DIRECTORIES "${BRPC_INCLUDE_DIR}"
         INTERFACE_LINK_LIBRARIES
-            "${BRPC_LEVELDB_LIBRARY};${BRPC_SSL_LIBRARY};${BRPC_CRYPTO_LIBRARY};${BRPC_Z_LIBRARY};${BRPC_PROTOC_LIBRARY};gflags;protobuf;dl;rt"
+            "${BRPC_LEVELDB_LIBRARY};${BRPC_SSL_LIBRARY};${BRPC_CRYPTO_LIBRARY};${BRPC_Z_LIBRARY};${BRPC_PROTOC_LIBRARY};protobuf;dl;rt;${BRPC_GFLAGS_STATIC_LIBRARY}"
     )
 endif()
 

@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <string>
 
+#include "compress/client_export.h"
 #include "compress/error_code.h"
 
 namespace compress {
@@ -17,7 +18,7 @@ namespace compress {
 class IBlockCatalog;
 struct Options;
 
-class ClientCore {
+class COMPRESS_CLIENT_EXPORT ClientCore {
  public:
   ClientCore();
   ~ClientCore();  // 内部调 Shutdown
@@ -42,5 +43,8 @@ class ClientCore {
   struct Impl;
   Impl* impl_ = nullptr;  // 裸指针 + new/delete：noexcept 构造期无分配异常路径
 };
+
+// 库版本（ADR-0005 冻结接口）：宿主启动时校验兼容性。
+COMPRESS_CLIENT_EXPORT const char* Version() noexcept;
 
 }  // namespace compress

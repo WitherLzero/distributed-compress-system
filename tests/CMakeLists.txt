@@ -23,7 +23,7 @@ add_test(NAME server_list_cache COMMAND server_list_cache_test)
 
 # 票 02 CP2：列表同步线程对进程内真 master（收敛/空采纳/沿用/收缩/重启恢复/线程循环）
 add_executable(server_list_syncer_test server_list_syncer_test.cc)
-target_link_libraries(server_list_syncer_test PRIVATE compress_client master_core GTest::gtest GTest::gtest_main)
+target_link_libraries(server_list_syncer_test PRIVATE compress_client_testing master_core GTest::gtest GTest::gtest_main)
 add_test(NAME server_list_syncer COMMAND server_list_syncer_test)
 
 add_executable(atomic_replacer_test atomic_replacer_test.cc)
@@ -53,7 +53,7 @@ add_test(NAME server_compress COMMAND server_compress_test)
 # 票 03 CP1：单块压缩管线端到端（in-process 真 server + 真 codec + tmp 目录 mock 存储）
 add_executable(compress_pipeline_test compress_pipeline_test.cc)
 target_include_directories(compress_pipeline_test PRIVATE ../src/server)
-target_link_libraries(compress_pipeline_test PRIVATE compress_client server_core GTest::gtest GTest::gtest_main)
+target_link_libraries(compress_pipeline_test PRIVATE compress_client_testing server_core GTest::gtest GTest::gtest_main)
 add_test(NAME compress_pipeline COMMAND compress_pipeline_test)
 
 # 票 03 CP4：ClientCore 生命周期 + .tmp 启动清扫（W4 票 06 移交）
@@ -63,17 +63,17 @@ add_test(NAME client_core COMMAND client_core_test)
 
 # 票 05 CP1：读路径——直通/解压/随机定位/命中 Bump
 add_executable(read_path_test read_path_test.cc)
-target_link_libraries(read_path_test PRIVATE compress_client GTest::gtest GTest::gtest_main)
+target_link_libraries(read_path_test PRIVATE compress_client_testing GTest::gtest GTest::gtest_main)
 add_test(NAME read_path COMMAND read_path_test)
 
 # 票 04 CP1：三态判定纯逻辑 + 文件头状态探测
 add_executable(cold_scanner_test cold_scanner_test.cc)
-target_link_libraries(cold_scanner_test PRIVATE compress_client GTest::gtest GTest::gtest_main)
+target_link_libraries(cold_scanner_test PRIVATE compress_client_testing GTest::gtest GTest::gtest_main)
 add_test(NAME cold_scanner COMMAND cold_scanner_test)
 
 # 票 04 CP3：executor 线程包装 + Done 回归 + 扫描到替换端到端
 add_executable(compress_executor_test compress_executor_test.cc)
-target_link_libraries(compress_executor_test PRIVATE compress_client compress_codec compress_proto GTest::gtest GTest::gtest_main)
+target_link_libraries(compress_executor_test PRIVATE compress_client_testing compress_codec compress_proto GTest::gtest GTest::gtest_main)
 add_test(NAME compress_executor COMMAND compress_executor_test)
 
 # CP5：心跳客户端（真 master 服务端 + reporter 被测件）
@@ -94,7 +94,7 @@ target_link_libraries(smoke_query PRIVATE compress_proto BRPC::brpc)
 
 # 票 02 CP3：长驻 client 探针（真实进程边界 + 跨故障窗口活缓存，逐拍打印 SYNC ok/fail）
 add_executable(smoke_client_probe smoke_client_probe.cc)
-target_link_libraries(smoke_client_probe PRIVATE compress_client)
+target_link_libraries(smoke_client_probe PRIVATE compress_client_testing)  # 探针直用 ServerListSyncer 内部类，经测试替身链；.so 边界宿主侧由 smoke_client_host 覆盖
 
 # ç¥¨ 06 CP1ï¼ä¸æ¹èè°å®¿ä¸»ï¼mock datanode=ç®å½+stat ééå¨ï¼å¶ä½å¨çï¼
 add_executable(smoke_client_host smoke_client_host.cc)

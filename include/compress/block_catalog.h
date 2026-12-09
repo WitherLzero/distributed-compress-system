@@ -3,6 +3,8 @@
 // 防腐层：扫描器只依赖本接口，不认识宿主类型（与 IRpcAdapter 同一套路）。
 #pragma once
 
+#include "compress/client_export.h"
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -20,7 +22,7 @@ struct BlockMeta {
                             // 内容变化都是换新文件（temp+rename），mtime 必变
 };
 
-class IBlockCatalog {
+class COMPRESS_CLIENT_EXPORT IBlockCatalog {
  public:
   virtual ~IBlockCatalog() = default;
   // 取当前全量 block 元信息快照（值语义返回，调用方持有副本随意消费）

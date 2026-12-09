@@ -160,4 +160,8 @@ CompressErr ClientCore::Read(const std::string& data_id, std::uint64_t offset,
   return impl_->read_path->Read(data_id, offset, len, out);
 }
 
+COMPRESS_CLIENT_EXPORT const char* Version() noexcept {
+  return COMPRESS_CLIENT_VERSION;  // 由 src/client/CMakeLists.txt 注入
+}
+
 }  // namespace compress
