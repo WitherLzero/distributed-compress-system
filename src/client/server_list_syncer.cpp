@@ -1,7 +1,7 @@
 // 实例列表同步线程实现（票 02 CP2）：形态镜像 server 侧 HeartbeatReporter（票 06 CP5）。
 // 失败语义二分：RPC 失败/超时 = 没答案 → 沿用旧缓存（§3.2.4）；
 // RPC 成功 = 有答案 → 采纳，哪怕是空列表（实例全灭的合法答案，沿用会掩盖全灭）。
-#include "compress/server_list_syncer.h"
+#include "server_list_syncer.h"
 
 #include <butil/logging.h>
 

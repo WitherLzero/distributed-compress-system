@@ -7,11 +7,11 @@
 #include <string>
 #include <vector>
 
-#include "compress/cold_scanner.h"
-#include "compress/compress_task_queue.h"
-#include "compress/compressed_file_header.h"
-#include "compress/options.h"
-#include "compress/remote_file_accessor.h"
+#include "cold_scanner.h"
+#include "compress_task_queue.h"
+#include "compressed_file_header.h"
+#include "options.h"
+#include "remote_file_accessor.h"
 
 namespace {
 

@@ -1,4 +1,4 @@
-#include "compress/infra.h"
+#include "infra.h"
 
 #include <gflags/gflags.h>
 

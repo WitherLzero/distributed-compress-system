@@ -18,7 +18,7 @@
 #include <thread>
 #include <vector>
 
-#include "compress/codec.h"
+#include "codec.h"
 
 namespace google::protobuf {
 class Closure;

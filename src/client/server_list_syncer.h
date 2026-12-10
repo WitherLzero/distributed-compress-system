@@ -12,7 +12,7 @@
 
 #include <brpc/channel.h>
 
-#include "compress/server_list_cache.h"
+#include "server_list_cache.h"
 
 namespace compress {
 

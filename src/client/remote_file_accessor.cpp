@@ -1,4 +1,4 @@
-#include "compress/remote_file_accessor.h"
+#include "remote_file_accessor.h"
 
 #include <cerrno>
 #include <cstring>

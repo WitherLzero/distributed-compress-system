@@ -1,7 +1,7 @@
-#include "compress/compress_executor.h"
+#include "compress_executor.h"
 
-#include "compress/compress_pipeline.h"
-#include "compress/compress_task_queue.h"
+#include "compress_pipeline.h"
+#include "compress_task_queue.h"
 
 #include <butil/logging.h>  // 与 brpc 同体日志（同 compress_pipeline.cpp 的欠账注记）
 

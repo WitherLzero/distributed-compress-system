@@ -9,13 +9,13 @@
 
 #include "compress/block_catalog.h"
 #include "compress/client_core.h"
-#include "compress/options.h"
+#include "compress/client_options.h"
 
 namespace {
 
 using compress::ClientCore;
 using compress::CompressErr;
-using compress::Options;
+using compress::ClientOptions;
 
 struct EmptyCatalog : compress::IBlockCatalog {
   std::vector<compress::BlockMeta> Snapshot() const override { return {}; }
@@ -54,7 +54,7 @@ TEST_F(ClientCoreTest, ReadRequiresRunningState) {
   const std::string payload(128, 'x');
   std::ofstream(blk, std::ios::binary) << payload;
 
-  Options opts;
+  ClientOptions opts;
   opts.data_dir = dir_.string();
   opts.master_addr = "127.0.0.1:1";  // 空缓存不影响本地直通读
   ClientCore core;
@@ -75,11 +75,11 @@ TEST_F(ClientCoreTest, ReadRequiresRunningState) {
 
 TEST_F(ClientCoreTest, AssembleEmptyDataDirIsInvalidArg) {
   ClientCore core;
-  EXPECT_EQ(core.Assemble(Options{}, &catalog_), CompressErr::kInvalidArg);
+  EXPECT_EQ(core.Assemble(ClientOptions{}, &catalog_), CompressErr::kInvalidArg);
 }
 
 TEST_F(ClientCoreTest, AssembleNullCatalogIsInvalidArg) {
-  Options opts;
+  ClientOptions opts;
   opts.data_dir = dir_.string();
   ClientCore core;
   EXPECT_EQ(core.Assemble(opts, nullptr), CompressErr::kInvalidArg);
@@ -94,7 +94,7 @@ TEST_F(ClientCoreTest, StartSweepsTmpResidue) {
   std::ofstream(tmp / "operator-note.txt") << "not ours";  // 非 temp 命名：幸存
   std::ofstream(dir_ / "keep.me") << "data";
 
-  Options opts;
+  ClientOptions opts;
   opts.data_dir = dir_.string();
   ClientCore core;
   ASSERT_EQ(core.Assemble(opts, &catalog_), CompressErr::kOk);
@@ -109,7 +109,7 @@ TEST_F(ClientCoreTest, StartSweepsTmpResidue) {
 }
 
 TEST_F(ClientCoreTest, StartWithoutTmpDirIsOk) {
-  Options opts;
+  ClientOptions opts;
   opts.data_dir = dir_.string();
   ClientCore core;
   ASSERT_EQ(core.Assemble(opts, &catalog_), CompressErr::kOk);
@@ -120,7 +120,7 @@ TEST_F(ClientCoreTest, StartWithoutTmpDirIsOk) {
 // 票 04 ⑤：扫描/同步/压缩三线程随 client 启停——master 不可达（127.0.0.1:1 快速拒绝）、
 // 空清单下 Start 成功、Shutdown 迅速返回不挂死、幂等
 TEST_F(ClientCoreTest, StartThreadsAndShutdownIsPrompt) {
-  Options opts;
+  ClientOptions opts;
   opts.data_dir = dir_.string();
   opts.master_addr = "127.0.0.1:1";  // 不可达：同步线程失败沿用空缓存，不阻塞停机
   ClientCore core;

@@ -6,7 +6,7 @@
 #include <brpc/server.h>
 #include <gtest/gtest.h>
 
-#include "compress/master_options.h"
+#include "master_options.h"
 #include "master_runtime.h"
 
 namespace {

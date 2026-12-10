@@ -1,6 +1,6 @@
 // 统一编解码封装单测。round-trip 断言逐字节相等。
 // 契约：返回值 = CompressErr 错误码；成功后读 *out_len；kBufSmall 时 *out_len 带回所需容量。
-#include "compress/codec.h"
+#include "codec.h"
 
 #include <gtest/gtest.h>
 

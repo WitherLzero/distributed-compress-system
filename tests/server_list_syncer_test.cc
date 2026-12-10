@@ -6,9 +6,9 @@
 #include <brpc/channel.h>
 #include <gtest/gtest.h>
 
-#include "compress/master_options.h"
-#include "compress/server_list_cache.h"
-#include "compress/server_list_syncer.h"
+#include "master_options.h"
+#include "server_list_cache.h"
+#include "server_list_syncer.h"
 #include "master_runtime.h"
 
 namespace {

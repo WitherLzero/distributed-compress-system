@@ -14,11 +14,11 @@ target_link_libraries(header_test PRIVATE compress_meta GTest::gtest GTest::gtes
 add_test(NAME header COMMAND header_test)
 
 add_executable(task_queue_test task_queue_test.cc)
-target_link_libraries(task_queue_test PRIVATE compress_api GTest::gtest GTest::gtest_main Threads::Threads)
+target_link_libraries(task_queue_test PRIVATE compress_client_testing GTest::gtest GTest::gtest_main)
 add_test(NAME task_queue COMMAND task_queue_test)
 
 add_executable(server_list_cache_test server_list_cache_test.cc)
-target_link_libraries(server_list_cache_test PRIVATE compress_api GTest::gtest GTest::gtest_main Threads::Threads)
+target_link_libraries(server_list_cache_test PRIVATE compress_client_testing GTest::gtest GTest::gtest_main)
 add_test(NAME server_list_cache COMMAND server_list_cache_test)
 
 # 票 02 CP2：列表同步线程对进程内真 master（收敛/空采纳/沿用/收缩/重启恢复/线程循环）
@@ -53,7 +53,7 @@ add_test(NAME server_compress COMMAND server_compress_test)
 # 票 03 CP1：单块压缩管线端到端（in-process 真 server + 真 codec + tmp 目录 mock 存储）
 add_executable(compress_pipeline_test compress_pipeline_test.cc)
 target_include_directories(compress_pipeline_test PRIVATE ../src/server)
-target_link_libraries(compress_pipeline_test PRIVATE compress_client_testing server_core GTest::gtest GTest::gtest_main)
+target_link_libraries(compress_pipeline_test PRIVATE compress_client_testing compress_meta server_core GTest::gtest GTest::gtest_main)
 add_test(NAME compress_pipeline COMMAND compress_pipeline_test)
 
 # 票 03 CP4：ClientCore 生命周期 + .tmp 启动清扫（W4 票 06 移交）
@@ -73,7 +73,7 @@ add_test(NAME cold_scanner COMMAND cold_scanner_test)
 
 # 票 04 CP3：executor 线程包装 + Done 回归 + 扫描到替换端到端
 add_executable(compress_executor_test compress_executor_test.cc)
-target_link_libraries(compress_executor_test PRIVATE compress_client_testing compress_codec compress_proto GTest::gtest GTest::gtest_main)
+target_link_libraries(compress_executor_test PRIVATE compress_client_testing compress_codec compress_meta compress_proto GTest::gtest GTest::gtest_main)
 add_test(NAME compress_executor COMMAND compress_executor_test)
 
 # CP5：心跳客户端（真 master 服务端 + reporter 被测件）

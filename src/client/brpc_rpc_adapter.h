@@ -8,7 +8,7 @@
 #include <mutex>
 #include <string>
 
-#include "compress/rpc_adapter.h"
+#include "rpc_adapter.h"
 
 namespace brpc {
 class Channel;

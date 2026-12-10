@@ -4,7 +4,7 @@
 
 #include <brpc/server.h>
 
-#include "compress/master_options.h"
+#include "master_options.h"
 #include "master_service_impl.h"
 #include "server_manager.h"
 

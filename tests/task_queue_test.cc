@@ -8,7 +8,7 @@
 #include <thread>
 #include <vector>
 
-#include "compress/compress_task_queue.h"
+#include "compress_task_queue.h"
 
 using compress::CompressTask;
 using compress::CompressTaskQueue;

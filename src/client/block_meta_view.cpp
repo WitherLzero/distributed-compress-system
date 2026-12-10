@@ -1,4 +1,4 @@
-#include "compress/block_meta_view.h"
+#include "block_meta_view.h"
 
 namespace compress {
 

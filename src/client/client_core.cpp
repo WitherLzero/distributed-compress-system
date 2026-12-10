@@ -8,17 +8,17 @@
 #include <utility>
 
 #include "compress/block_catalog.h"
-#include "compress/block_meta_view.h"
-#include "compress/brpc_rpc_adapter.h"
-#include "compress/cold_scanner.h"
-#include "compress/compress_executor.h"
-#include "compress/compress_pipeline.h"
-#include "compress/compress_task_queue.h"
+#include "block_meta_view.h"
+#include "brpc_rpc_adapter.h"
+#include "cold_scanner.h"
+#include "compress_executor.h"
+#include "compress_pipeline.h"
+#include "compress_task_queue.h"
 #include "compress/client_options.h"
-#include "compress/read_path.h"
-#include "compress/remote_file_accessor.h"
-#include "compress/server_list_cache.h"
-#include "compress/server_list_syncer.h"
+#include "read_path.h"
+#include "remote_file_accessor.h"
+#include "server_list_cache.h"
+#include "server_list_syncer.h"
 
 namespace compress {
 

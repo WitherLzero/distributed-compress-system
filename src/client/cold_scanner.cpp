@@ -1,14 +1,14 @@
 // 三态判定与状态探测实现（票 04 CP1）；扫描线程本体 CP2 填肉。
-#include "compress/cold_scanner.h"
+#include "cold_scanner.h"
 
 #include <algorithm>
 #include <chrono>
 #include <ctime>
 #include <vector>
 
-#include "compress/compress_task_queue.h"
-#include "compress/compressed_file_header.h"
-#include "compress/remote_file_accessor.h"
+#include "compress_task_queue.h"
+#include "compressed_file_header.h"
+#include "remote_file_accessor.h"
 
 namespace compress {
 

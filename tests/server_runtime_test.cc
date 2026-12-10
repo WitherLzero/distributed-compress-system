@@ -7,8 +7,8 @@
 #include <brpc/channel.h>
 #include <gtest/gtest.h>
 
-#include "compress/master_options.h"
-#include "compress/server_options.h"
+#include "master_options.h"
+#include "server_options.h"
 #include "master_runtime.h"
 #include "server_runtime.h"
 

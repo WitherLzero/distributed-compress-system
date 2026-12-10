@@ -3,8 +3,8 @@
 
 #include <cstdlib>
 
-#include "compress/infra.h"
-#include "compress/master_options.h"
+#include "infra.h"
+#include "master_options.h"
 #include "master_runtime.h"
 
 // 默认值单源：引用 Options 字段，避免 DEFINE 与结构体双写漂移

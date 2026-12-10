@@ -12,7 +12,7 @@
 // - LZ4 帧 contentSize（压缩侧写入）使解压 kBufSmall 时能精确回报所需容量；
 //   LZMA 的原始大小在流尾索引，one-shot API 不暴露，不保证回报。
 // - 参数类型现状 uint8_t*（lzma 同款）；void*/char* 选型待定，见 issue 03 第 2 项。
-#include "compress/codec.h"
+#include "codec.h"
 
 #include <lz4frame.h>
 #include <lzma.h>

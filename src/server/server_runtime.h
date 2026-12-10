@@ -12,7 +12,7 @@
 
 #include <brpc/server.h>
 
-#include "compress/server_options.h"
+#include "server_options.h"
 #include "compress_service_impl.h"
 #include "heartbeat_reporter.h"
 #include "load_sampler.h"

@@ -21,8 +21,8 @@
 #include <string>
 #include <thread>
 
-#include "compress/server_list_cache.h"
-#include "compress/server_list_syncer.h"
+#include "server_list_cache.h"
+#include "server_list_syncer.h"
 
 namespace {
 volatile std::sig_atomic_t g_stop = 0;  // 信号处理器只写它（async-signal-safe 纪律）
