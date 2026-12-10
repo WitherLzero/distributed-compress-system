@@ -4,16 +4,16 @@
 #include <cstdlib>
 
 #include "compress/infra.h"
-#include "compress/options.h"
+#include "compress/server_options.h"
 #include "server_runtime.h"
 
 // 默认值单源：引用 Options 字段，避免 DEFINE 与结构体双写漂移（master main 同构）
 DEFINE_uint32(port, 8002, "server 监听端口");
-DEFINE_string(master_addr, compress::Options{}.master_addr, "master 地址");
-DEFINE_int32(server_worker_count, compress::Options{}.server_worker_count, "压缩 worker 线程数");
-DEFINE_int32(server_queue_capacity, compress::Options{}.server_queue_capacity,
+DEFINE_string(master_addr, compress::ServerOptions{}.master_addr, "master 地址");
+DEFINE_int32(server_worker_count, compress::ServerOptions{}.worker_count, "压缩 worker 线程数");
+DEFINE_int32(server_queue_capacity, compress::ServerOptions{}.queue_capacity,
              "压缩任务有界队列容量（容量+线程=系统容量上限）");
-DEFINE_int32(max_task_age_ms, compress::Options{}.max_task_age_ms,
+DEFINE_int32(max_task_age_ms, compress::ServerOptions{}.max_task_age_ms,
              "出队超龄阈值毫秒：入队到出队超龄任务直接 FAILED 不压（§5.5）");
 
 int main(int argc, char* argv[]) {
@@ -22,11 +22,15 @@ int main(int argc, char* argv[]) {
   // 优雅退出语义失效——"先装门铃，再开门营业"
   compress::InstallShutdownHandlers();
 
-  compress::Options opts;
+  compress::ServerOptions opts;
   opts.master_addr = FLAGS_master_addr;
-  opts.server_worker_count = FLAGS_server_worker_count;
-  opts.server_queue_capacity = FLAGS_server_queue_capacity;
+  opts.worker_count = FLAGS_server_worker_count;
+  opts.queue_capacity = FLAGS_server_queue_capacity;
   opts.max_task_age_ms = FLAGS_max_task_age_ms;
+  if (compress::ValidateServerOptions(opts) != compress::CompressErr::kOk) {
+    LOG(ERROR) << "invalid server options";
+    return EXIT_FAILURE;
+  }
 
   compress::ServerRuntime rt(opts);
   if (rt.Start(static_cast<int>(FLAGS_port)) < 0) {

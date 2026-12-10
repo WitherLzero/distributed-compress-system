@@ -12,7 +12,7 @@
 
 #include <brpc/server.h>
 
-#include "compress/options.h"
+#include "compress/server_options.h"
 #include "compress_service_impl.h"
 #include "heartbeat_reporter.h"
 #include "load_sampler.h"
@@ -22,7 +22,7 @@ namespace compress {
 
 class ServerRuntime {
  public:
-  explicit ServerRuntime(Options options);
+  explicit ServerRuntime(ServerOptions options);
   ~ServerRuntime();  // 兜底 Stop：调用方漏停时对象析构不挂死
 
   ServerRuntime(const ServerRuntime&) = delete;
@@ -40,7 +40,7 @@ class ServerRuntime {
  private:
   // 心跳 reporter 需要真实监听端口（port=0 时内核分配后才知），故 Start 内构造。
   // 声明在最后：即便调用方未 Stop 直接析构，reporter 也最先死（它不依赖池）。
-  Options options_;
+  ServerOptions options_;
   LoadSampler sampler_;  // 心跳负载取样（CPU 差分有状态：prev 计数器随对象存活）
   WorkerPool pool_;
   CompressServiceImpl compress_svc_;

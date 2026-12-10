@@ -339,6 +339,12 @@ compress_client 所在的 datanode 节点同时承载前台数据读写业务，
 
 `compress_master` 需先于其他组件可用。
 
+配置注入边界（票 13 起按角色拆分，参照 gRPC ChannelArguments vs ServerBuilder）：
+`ClientOptions`（`include/compress/client_options.h`，宿主经 `Assemble` 值注入，禁 gflags）、
+`ServerOptions`（`server_options.h`，`compress_server` gflags 入口组装）、
+`MasterOptions`（`master_options.h`，`compress_master` gflags 入口组装）。
+过渡期 `options.h` 仅保留 `using Options = ClientOptions;`，不再混装 server/master 字段。
+
 ### 4.2 压缩主流程
 
 压缩主流程见图 3。
@@ -487,7 +493,7 @@ rpc_timeout_ms ≈ 排队余量(≈1s) + 块大小MB ÷ 1.5 MB/s × 1000
 
 服务端排队侧超龄闸 `max_task_age_ms` 与超时同源标定，规则：**≈2× 超时上限 + 排队余量**（默认 10s 与 flat-3s 小快块体制自洽）：入队到出队超龄的任务不再执行，避免为早已超时的请求浪费 CPU（见 3.3.3、5.2）。
 
-> 实现状态：当前 client 侧 RPC 超时为 flat 3000ms 占位（client_core.cpp），未按块大小动态化——仅覆盖 ≤~5MB 难压块；size-aware 超时的实现落地见票 06 台账与后续跟踪项。
+> 实现状态：当前 client 侧 RPC 超时为 `ClientOptions::rpc_timeout_ms`（默认 flat 3000ms，票 13 已从 `ClientCore` 硬编码改为宿主可配），尚未按块大小动态化——仅覆盖 ≤~5MB 难压块；size-aware 超时的实现落地见票 08。
 
 ---
 
@@ -653,7 +659,15 @@ const char* Version() noexcept;       // 宿主启动时校验兼容性
 | Read | 透明读取：未压缩直接读；压缩文件按条目定位切片、解压后填充。缓冲不足时 `*out_len` 带回所需容量返回 `kBufSmall`，宿主扩容重调；语义对齐 POSIX `pread`，多线程可并发 |
 | Shutdown | 排空在途任务、join 全部库内线程、释放；幂等，返回后可析构 |
 
-> 实现形态以 [ADR-0005 实施回填](../adr/0005-client-interface-cpp.md) 为准：入口类 `compress::ClientCore`（无 Client 门面），装配为 `Assemble(Options, IBlockCatalog*) → Start()` 显式两步，`Read` 为 `std::string*` 出参。上方代码块保留定稿记录作历史。
+> 实现形态以 [ADR-0005 实施回填](../adr/0005-client-interface-cpp.md) 为准：入口类 `compress::ClientCore`（无 Client 门面），装配为 `Assemble(ClientOptions, IBlockCatalog*) → Start()` 显式两步，`Read` 为 `std::string*` 出参。上方代码块保留定稿记录作历史。
+
+**角色配置默认值与校验（票 13 落地）：**
+
+| 角色结构体 | 字段（默认值） | 校验规则（非法返回 `kInvalidArg` / 进程退出非零） |
+|---|---|---|
+| `ClientOptions` | `data_dir`("")、`master_addr`("127.0.0.1:8001")、`scan_interval_sec`(86400)、`read_decompress_permits`(4)、`cold_shallow_age_sec`(7d)、`cold_deep_age_sec`(14d)、`min_saving_ratio`(0.10)、`temp_dir`("")、`list_sync_interval_sec`(5)、`client_id`("")、`rpc_timeout_ms`(3000)、`worker_count`(1)、`queue_capacity`(8) | `data_dir`/`master_addr` 非空；周期/超时/permits/queue ≥ 1；`worker_count` ∈ [1,64]；`deep > shallow ≥ 1`；`ratio` ∈ [0,1) |
+| `ServerOptions` | `master_addr`("127.0.0.1:8001")、`worker_count`(0=硬件并发)、`queue_capacity`(32)、`max_task_age_ms`(10000) | `master_addr` 非空；`worker_count` ≥ 0；queue/max_task_age ≥ 1 |
+| `MasterOptions` | `heartbeat_interval_sec`(5)、`death_ttl_sec`(20)、`death_scan_interval_sec`(2) | 周期 ≥ 1 且 `death_ttl_sec > heartbeat_interval_sec` |
 
 #### 6.2.2 错误码与取舍原则
 

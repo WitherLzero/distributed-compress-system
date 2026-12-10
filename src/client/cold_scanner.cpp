@@ -68,7 +68,7 @@ void PruneStateCache(BlockStateCache* cache, const std::vector<BlockMeta>& snaps
 // ---- 扫描线程本体（票 04 CP2） ----
 
 void ColdScanner::Init(IBlockCatalog* catalog, CompressTaskQueue* queue,
-                       RemoteFileAccessor* files, const Options& opts) {
+                       RemoteFileAccessor* files, const ClientOptions& opts) {
   catalog_ = catalog;
   queue_ = queue;
   files_ = files;

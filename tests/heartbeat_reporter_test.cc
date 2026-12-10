@@ -8,7 +8,7 @@
 #include <brpc/channel.h>
 #include <gtest/gtest.h>
 
-#include "compress/options.h"
+#include "compress/master_options.h"
 #include "heartbeat_reporter.h"
 #include "master_runtime.h"
 
@@ -20,7 +20,7 @@ using namespace compress;
 class HeartbeatReporterTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    Options opts;
+    MasterOptions opts;
     opts.heartbeat_interval_sec = 1;   // beat_interval_ms 合同 = 1000
     opts.death_ttl_sec = 4;
     opts.death_scan_interval_sec = 1;

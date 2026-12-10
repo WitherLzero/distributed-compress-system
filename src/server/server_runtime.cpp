@@ -10,15 +10,15 @@
 
 namespace compress {
 
-ServerRuntime::ServerRuntime(Options options)
+ServerRuntime::ServerRuntime(ServerOptions options)
     : options_(std::move(options)),
-      // worker_count 0 = auto：按硬件并发（Options 惯例）。压缩是 CPU 密集，
+      // worker_count 0 = auto：按硬件并发。压缩是 CPU 密集，
       // worker 数即 CPU 并发上限——静态默认在 4 核机浪费、64 核机饿死。
-      pool_(options_.server_worker_count > 0
-                ? static_cast<std::size_t>(options_.server_worker_count)
+      pool_(options_.worker_count > 0
+                ? static_cast<std::size_t>(options_.worker_count)
                 : static_cast<std::size_t>(
                       std::max(1u, std::thread::hardware_concurrency())),
-            static_cast<std::size_t>(options_.server_queue_capacity),
+            static_cast<std::size_t>(options_.queue_capacity),
             static_cast<std::int64_t>(options_.max_task_age_ms)),
       compress_svc_(pool_) {}
 
@@ -52,8 +52,8 @@ int ServerRuntime::Start(int port) {
 
   LOG(INFO) << "compress_server starting: port=" << listen_port_ << " id=" << server_id_
             << " master=" << options_.master_addr
-            << " workers=" << options_.server_worker_count
-            << " queue_capacity=" << options_.server_queue_capacity;
+            << " workers=" << options_.worker_count
+            << " queue_capacity=" << options_.queue_capacity;
   return listen_port_;
 }
 
@@ -70,6 +70,14 @@ void ServerRuntime::Stop() noexcept {
   }
   listen_port_ = -1;
   LOG(INFO) << "compress_server stopped (id=" << server_id_ << ")";
+}
+
+CompressErr ValidateServerOptions(const ServerOptions& opts) noexcept {
+  if (opts.master_addr.empty() || opts.worker_count < 0 || opts.queue_capacity < 1 ||
+      opts.max_task_age_ms < 1) {
+    return CompressErr::kInvalidArg;
+  }
+  return CompressErr::kOk;
 }
 
 }  // namespace compress

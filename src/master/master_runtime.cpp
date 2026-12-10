@@ -18,7 +18,7 @@ Clock RealClockMs() {
 
 }  // namespace
 
-MasterRuntime::MasterRuntime(Options options, Clock clock)
+MasterRuntime::MasterRuntime(MasterOptions options, Clock clock)
     : options_(std::move(options)),
       manager_(clock ? clock : RealClockMs(),
                std::chrono::seconds(options_.death_ttl_sec),
@@ -63,6 +63,14 @@ void MasterRuntime::Stop() {
   manager_.Stop();  // 先停扫描（其对注册表的访问随线程退出终结）
   server_.Stop(0);  // 再停 BRPC：拒绝新请求，等在途请求收尾
   server_.Join();
+}
+
+CompressErr ValidateMasterOptions(const MasterOptions& opts) noexcept {
+  if (opts.heartbeat_interval_sec < 1 || opts.death_scan_interval_sec < 1 ||
+      opts.death_ttl_sec <= opts.heartbeat_interval_sec) {
+    return CompressErr::kInvalidArg;
+  }
+  return CompressErr::kOk;
 }
 
 }  // namespace compress

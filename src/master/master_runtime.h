@@ -1,10 +1,10 @@
-// master_runtime.h —— master 进程装配线：Options + Clock → manager / service / server。
+// master_runtime.h —— master 进程装配线：MasterOptions + Clock → manager / service / server。
 // 生产 main 与测试走同一入口，保证"测的 = 产的"（测试与 main.cpp 同构）。
 #pragma once
 
 #include <brpc/server.h>
 
-#include "compress/options.h"
+#include "compress/master_options.h"
 #include "master_service_impl.h"
 #include "server_manager.h"
 
@@ -13,7 +13,7 @@ namespace compress {
 class MasterRuntime {
  public:
   // clock 传空 = 真实时钟（steady_clock 毫秒）；测试注入假时钟。
-  explicit MasterRuntime(Options options, Clock clock = {});
+  explicit MasterRuntime(MasterOptions options, Clock clock = {});
   ~MasterRuntime();  // 兜底 Stop()
 
   MasterRuntime(const MasterRuntime&) = delete;
@@ -30,7 +30,7 @@ class MasterRuntime {
   int listen_port() const { return port_; }
 
  private:
-  Options options_;
+  MasterOptions options_;
   ServerManager manager_;  // 引用成员：初始化序即声明序，manager_ 在前
   MasterServiceImpl master_svc_;
   brpc::Server server_;

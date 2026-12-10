@@ -7,7 +7,8 @@
 #include <brpc/channel.h>
 #include <gtest/gtest.h>
 
-#include "compress/options.h"
+#include "compress/master_options.h"
+#include "compress/server_options.h"
 #include "master_runtime.h"
 #include "server_runtime.h"
 
@@ -19,7 +20,7 @@ using namespace compress;
 class ServerRuntimeTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    Options mopts;
+    MasterOptions mopts;
     mopts.heartbeat_interval_sec = 1;
     mopts.death_ttl_sec = 4;
     mopts.death_scan_interval_sec = 1;
@@ -87,7 +88,7 @@ class ServerRuntimeTest : public ::testing::Test {
 
 // 1) 端到端：server 启动 → 首跳注册进真 master → 压缩端点对外可用
 TEST_F(ServerRuntimeTest, RegistersWithRealMasterAndServesCompress) {
-  Options sopts;
+  ServerOptions sopts;
   sopts.master_addr = master_addr_;
   server_ = std::make_unique<ServerRuntime>(sopts);
   ASSERT_GT(server_->Start(0), 0);
@@ -99,9 +100,9 @@ TEST_F(ServerRuntimeTest, RegistersWithRealMasterAndServesCompress) {
 
 // 2) worker_count=0 = 按硬件并发自动（Options 惯例）：装配不崩、压缩链路可用
 TEST_F(ServerRuntimeTest, AutoWorkerCountFallsBackToHardware) {
-  Options sopts;
+  ServerOptions sopts;
   sopts.master_addr = master_addr_;
-  sopts.server_worker_count = 0;  // 0 = auto
+  sopts.worker_count = 0;  // 0 = auto
   server_ = std::make_unique<ServerRuntime>(sopts);
   ASSERT_GT(server_->Start(0), 0);
   EXPECT_TRUE(CompressRoundTrip(server_->listen_port()))
@@ -110,7 +111,7 @@ TEST_F(ServerRuntimeTest, AutoWorkerCountFallsBackToHardware) {
 
 // 3) Stop 幂等不挂死：连停两次，第二次是 no-op
 TEST_F(ServerRuntimeTest, StopIsIdempotentAndDoesNotHang) {
-  Options sopts;
+  ServerOptions sopts;
   sopts.master_addr = master_addr_;
   server_ = std::make_unique<ServerRuntime>(sopts);
   ASSERT_GT(server_->Start(0), 0);
@@ -120,6 +121,23 @@ TEST_F(ServerRuntimeTest, StopIsIdempotentAndDoesNotHang) {
   server_->Stop();  // 第二次必须是 no-op
   const auto elapsed = duration_cast<milliseconds>(steady_clock::now() - t0);
   EXPECT_LT(elapsed, milliseconds(500)) << "second Stop took " << elapsed.count() << "ms";
+}
+
+TEST(ValidateServerOptionsTest, RejectsInvalidValues) {
+  ServerOptions ok;
+  EXPECT_EQ(ValidateServerOptions(ok), CompressErr::kOk);
+  {
+    ServerOptions o; o.worker_count = -1;
+    EXPECT_EQ(ValidateServerOptions(o), CompressErr::kInvalidArg);
+  }
+  {
+    ServerOptions o; o.queue_capacity = 0;
+    EXPECT_EQ(ValidateServerOptions(o), CompressErr::kInvalidArg);
+  }
+  {
+    ServerOptions o; o.max_task_age_ms = 0;
+    EXPECT_EQ(ValidateServerOptions(o), CompressErr::kInvalidArg);
+  }
 }
 
 }  // namespace

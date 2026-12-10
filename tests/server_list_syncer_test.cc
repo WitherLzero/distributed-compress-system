@@ -6,7 +6,7 @@
 #include <brpc/channel.h>
 #include <gtest/gtest.h>
 
-#include "compress/options.h"
+#include "compress/master_options.h"
 #include "compress/server_list_cache.h"
 #include "compress/server_list_syncer.h"
 #include "master_runtime.h"
@@ -19,7 +19,7 @@ using namespace compress;
 class ServerListSyncerTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    Options opts;  // 默认：ttl=20s，扫描 2s
+    MasterOptions opts;  // 默认：ttl=20s，扫描 2s
     runtime_ = std::make_unique<MasterRuntime>(opts, [this] { return now_.load(); });
     ASSERT_GT(runtime_->Start(0), 0);  // 返回实际监听端口
     port_ = runtime_->listen_port();
@@ -150,7 +150,7 @@ TEST_F(ServerListSyncerTest, RecoversAfterMasterRestart) {
   syncer.SyncOnce();  // 同步失败 → 沿用
   EXPECT_EQ(cache_.Size(), 2u) << "stale cache is kept while master is down";
 
-  Options opts;  // 同端口复活（真实部署 master 地址不变，syncer 持有的 addr 才能复用）
+  MasterOptions opts;  // 同端口复活（真实部署 master 地址不变，syncer 持有的 addr 才能复用）
   runtime2_ = std::make_unique<MasterRuntime>(opts, [this] { return now_.load(); });
   ASSERT_EQ(runtime2_->Start(port_), port_);
 

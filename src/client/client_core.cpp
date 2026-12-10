@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <new>
 #include <string>
 #include <utility>
@@ -13,7 +14,7 @@
 #include "compress/compress_executor.h"
 #include "compress/compress_pipeline.h"
 #include "compress/compress_task_queue.h"
-#include "compress/options.h"
+#include "compress/client_options.h"
 #include "compress/read_path.h"
 #include "compress/remote_file_accessor.h"
 #include "compress/server_list_cache.h"
@@ -22,15 +23,15 @@
 namespace compress {
 
 struct ClientCore::Impl {
-  Options opts;
+  ClientOptions opts;
   IBlockCatalog* catalog = nullptr;
 
   ServerListCache cache;
-  BrpcRpcAdapter rpc{3000};  // RPC 超时 3s（§7.2 client 侧缺省）
+  std::unique_ptr<BrpcRpcAdapter> rpc;  // Assemble 按 opts.rpc_timeout_ms 创建
   BlockMetaView meta;
   RemoteFileAccessor files;
   ServerListSyncer* syncer = nullptr;   // 构造需 cache 引用，Assemble 时创建
-  CompressTaskQueue queue{8};           // client 队列容量：扫描候选丢弃下轮重扫（§7.4）
+  std::unique_ptr<CompressTaskQueue> queue;  // Assemble 按 opts.queue_capacity 创建
   CompressPipeline* pipeline = nullptr;
   ReadPath* read_path = nullptr;  // 票 05：读路径纯逻辑，Assemble 接线
   CompressExecutor executor;
@@ -52,17 +53,17 @@ ClientCore::~ClientCore() {
   delete impl_;
 }
 
-CompressErr ClientCore::Assemble(const Options& opts, IBlockCatalog* catalog) noexcept {
+CompressErr ClientCore::Assemble(const ClientOptions& opts, IBlockCatalog* catalog) noexcept {
   if (impl_ == nullptr) {
     return CompressErr::kInternal;  // 构造期 nothrow new 失败，非调用方之错（票 04 台账 CP3-C2）
   }
-  if (catalog == nullptr) {
-    return CompressErr::kInvalidArg;
-  }
-  if (opts.data_dir.empty()) {
+  if (catalog == nullptr || ValidateClientOptions(opts) != CompressErr::kOk) {
     return CompressErr::kInvalidArg;
   }
   impl_->opts = opts;
+  impl_->rpc.reset(new (std::nothrow) BrpcRpcAdapter(opts.rpc_timeout_ms));
+  impl_->queue.reset(
+      new (std::nothrow) CompressTaskQueue(static_cast<std::size_t>(opts.queue_capacity)));
   impl_->catalog = catalog;
   delete impl_->syncer;
   impl_->syncer = new (std::nothrow) ServerListSyncer(
@@ -71,18 +72,19 @@ CompressErr ClientCore::Assemble(const Options& opts, IBlockCatalog* catalog) no
   delete impl_->pipeline;
   CompressPipeline::Deps deps;
   deps.cache = &impl_->cache;
-  deps.rpc = &impl_->rpc;
+  deps.rpc = impl_->rpc.get();
   deps.files = &impl_->files;
   deps.meta = &impl_->meta;
   deps.temp_dir = opts.temp_dir;
   impl_->pipeline = new (std::nothrow) CompressPipeline(deps);
-  if (impl_->pipeline == nullptr || impl_->syncer == nullptr) {
+  if (impl_->pipeline == nullptr || impl_->syncer == nullptr || impl_->rpc == nullptr ||
+      impl_->queue == nullptr) {
     // PR#4 review S3：旧件已拆除而新件缺失，陈旧的 assembled=true 会带 nullptr 成员闯 Start()
     impl_->assembled = false;
     return CompressErr::kInternal;
   }
-  impl_->executor.Init(&impl_->queue, impl_->pipeline);
-  impl_->scanner.Init(catalog, &impl_->queue, &impl_->files, impl_->opts);
+  impl_->executor.Init(impl_->queue.get(), impl_->pipeline);
+  impl_->scanner.Init(catalog, impl_->queue.get(), &impl_->files, impl_->opts);
   ReadPath::Deps rd;
   rd.files = &impl_->files;
   rd.meta = &impl_->meta;
@@ -122,7 +124,7 @@ CompressErr ClientCore::Start() noexcept {
     if (!impl_->syncer->Start()) {
       return CompressErr::kInternal;  // syncer 未起，无回滚负担
     }
-    if (!impl_->executor.Start()) {
+    if (!impl_->executor.Start(impl_->opts.worker_count)) {
       impl_->syncer->Stop();
       return CompressErr::kInternal;
     }
@@ -164,6 +166,22 @@ CompressErr ClientCore::Read(const std::string& data_id, std::uint64_t offset,
 
 COMPRESS_CLIENT_EXPORT const char* Version() noexcept {
   return COMPRESS_CLIENT_VERSION;  // 由 src/client/CMakeLists.txt 注入
+}
+
+CompressErr ValidateClientOptions(const ClientOptions& opts) noexcept {
+  if (opts.data_dir.empty() || opts.master_addr.empty()) {
+    return CompressErr::kInvalidArg;
+  }
+  if (opts.scan_interval_sec < 1 || opts.list_sync_interval_sec < 1 ||
+      opts.rpc_timeout_ms < 1 || opts.worker_count < 1 || opts.worker_count > 64 ||
+      opts.queue_capacity < 1 || opts.read_decompress_permits < 1) {
+    return CompressErr::kInvalidArg;
+  }
+  if (opts.cold_shallow_age_sec < 1 || opts.cold_deep_age_sec <= opts.cold_shallow_age_sec ||
+      opts.min_saving_ratio < 0.0 || opts.min_saving_ratio >= 1.0) {
+    return CompressErr::kInvalidArg;
+  }
+  return CompressErr::kOk;
 }
 
 }  // namespace compress

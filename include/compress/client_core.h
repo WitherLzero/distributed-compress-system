@@ -16,7 +16,7 @@
 namespace compress {
 
 class IBlockCatalog;
-struct Options;
+struct ClientOptions;
 
 class COMPRESS_CLIENT_EXPORT ClientCore {
  public:
@@ -27,7 +27,7 @@ class COMPRESS_CLIENT_EXPORT ClientCore {
   ClientCore& operator=(const ClientCore&) = delete;
 
   // 装配：校验 Options、创建全部组件并接线。cold catalog 由宿主实现（决策⑥）。
-  CompressErr Assemble(const Options& opts, IBlockCatalog* catalog) noexcept;
+  CompressErr Assemble(const ClientOptions& opts, IBlockCatalog* catalog) noexcept;
   // 启动：清扫 .tmp 残留 → 拉起三线程。须在 Assemble 之后调用。
   CompressErr Start() noexcept;
   // 停机：逆序停三线程并 join，幂等。
