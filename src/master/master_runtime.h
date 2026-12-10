@@ -1,13 +1,12 @@
-// master_runtime.h —— master 进程装配线：Options + Clock → registry / services / scanner / server。
+// master_runtime.h —— master 进程装配线：Options + Clock → manager / service / server。
 // 生产 main 与测试走同一入口，保证"测的 = 产的"（测试与 main.cpp 同构）。
 #pragma once
 
 #include <brpc/server.h>
 
 #include "compress/options.h"
-#include "death_scanner.h"
 #include "master_service_impl.h"
-#include "server_registry.h"
+#include "server_manager.h"
 
 namespace compress {
 
@@ -27,15 +26,13 @@ class MasterRuntime {
   // 优雅退出：先停扫描线程（不再动注册表），再停 BRPC（不再来新请求）。
   void Stop();
 
-  ServerRegistry& registry() { return registry_; }
+  ServerManager& manager() { return manager_; }
   int listen_port() const { return port_; }
 
  private:
   Options options_;
-  ServerRegistry registry_;
-  RegistryServiceImpl registry_svc_;  // 引用成员：初始化序即声明序，registry_ 在前
+  ServerManager manager_;  // 引用成员：初始化序即声明序，manager_ 在前
   MasterServiceImpl master_svc_;
-  DeathScanner scanner_;
   brpc::Server server_;
   int port_ = -1;
 };

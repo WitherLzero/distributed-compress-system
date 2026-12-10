@@ -34,7 +34,7 @@ struct FileHeader {
 struct SliceEntry {
   std::uint64_t compressed_offset;  // 压后数据在文件中的绝对偏移：随机读直接定位
   std::uint32_t compressed_len;
-  std::uint32_t crc32;  // 切片原始字节的 CRC32
+  std::uint32_t crc32;  // 切片原始字节的 CRC32C（Castagnoli；butil::crc32c::Value 实算——PR#4 review S6）
 };
 #pragma pack(pop)
 

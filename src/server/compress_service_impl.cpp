@@ -18,6 +18,7 @@ void CompressServiceImpl::Compress(google::protobuf::RpcController* cntl_base,
   task->resp = resp;
   task->payload = cntl->request_attachment();  // IOBuf 移动：4MB 零拷贝
   task->level = req->level() == system::DEEP ? CompressLevel::kDeep : CompressLevel::kShallow;
+  task->enqueue_ms = SteadyNowMs();  // 入队打戳：出队超龄判断依据（第5课反馈 E9）
 
   const auto enqueued = pool_.TryPush(std::move(task));
   if (enqueued != WorkerPool::EnqueueResult::kOk) {

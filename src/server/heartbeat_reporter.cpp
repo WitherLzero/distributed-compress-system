@@ -44,7 +44,7 @@ void HeartbeatReporter::Loop() {
     return;
   }
   for (;;) {
-    // 慢事前置（与 DeathScanner::Loop 同构）：心跳在锁外，产物 interval
+    // 慢事前置（与 ServerManager::Loop 同构）：心跳在锁外，产物 interval
     // 喂给下一行 wait_for——锁的寿命 = 睡眠那一段，Stop 期间随时可插进来。
     const auto interval = BeatOnce();
     std::unique_lock<std::mutex> lock(mu_);
@@ -56,7 +56,7 @@ void HeartbeatReporter::Loop() {
 
 
 std::chrono::milliseconds HeartbeatReporter::BeatOnce() {
-  system::RegistryService_Stub stub(&channel_);
+  system::MasterService_Stub stub(&channel_);
   brpc::Controller cntl;
   cntl.set_timeout_ms(kRpcTimeoutMs);  // master 半死时本跳失败封顶，进 fallback 自转
   system::HeartbeatRequest req;

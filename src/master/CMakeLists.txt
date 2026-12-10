@@ -1,8 +1,7 @@
-# master 模块核心库：registry / scanner / service / 装配线。
+# master 模块核心库：manager（注册表+判死扫描）/ service / 装配线。
 # 独立成库让测试与 compress_master 可执行文件共享同一条装配路径（测的 = 产的）。
 add_library(master_core STATIC
-    server_registry.cpp
-    death_scanner.cpp
+    server_manager.cpp
     master_service_impl.cpp
     master_runtime.cpp
 )

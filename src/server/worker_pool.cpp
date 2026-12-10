@@ -14,8 +14,15 @@ namespace {
 constexpr std::size_t kLzmaSlackDiv = 8;  // 输出缓冲上界：in + in/8 + 64，覆盖两算法最坏膨胀
 }  // namespace
 
-WorkerPool::WorkerPool(std::size_t worker_count, std::size_t queue_capacity)
-    : capacity_(queue_capacity) {
+std::int64_t SteadyNowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+WorkerPool::WorkerPool(std::size_t worker_count, std::size_t queue_capacity,
+                       std::int64_t max_task_age_ms)
+    : capacity_(queue_capacity), max_task_age_ms_(max_task_age_ms) {
   workers_.reserve(worker_count);
   for (std::size_t i = 0; i < worker_count; ++i) {
     workers_.emplace_back([this] { WorkerLoop(); });
@@ -36,6 +43,7 @@ WorkerPool::EnqueueResult WorkerPool::TryPush(RpcCompressTaskPtr task) {
 }
 
 void WorkerPool::Stop() noexcept {
+  stopping_.store(true, std::memory_order_relaxed);  // 出队闸先落：此后出队任务快败
   {
     std::lock_guard<std::mutex> lock(mu_);
     closed_ = true;
@@ -71,6 +79,23 @@ void WorkerPool::WorkerLoop() {
       }
       task = std::move(queue_.front());
       queue_.pop_front();
+    }
+    // —— 出队两道闸（第5课反馈 E，临界区外）——
+    // 闸一（E10）：停止中出队的任务不再进压缩，ELOGOFF 快败（与入队拒绝同码：
+    // brpc 对此码直接关连接不回包，client 见 EHOSTDOWN 连接级失败、实例短期降权）。
+    // 已进压缩的让它压完——本判断只在出队点做一次。
+    if (stopping_.load(std::memory_order_relaxed)) {
+      task->cntl->SetFailed(brpc::ELOGOFF, "compress server stopping");
+      task->done->Run();
+      continue;
+    }
+    // 闸二（E9）：入队到出队超过阈值，client 早已超时，压完也是浪费 CPU——
+    // 回业务 FAILED（链路正常、结果失败，与压缩失败同形态，err_msg 可观测）。
+    if (SteadyNowMs() - task->enqueue_ms > max_task_age_ms_) {
+      task->resp->set_result(system::FAILED);
+      task->resp->set_err_msg("task expired in queue");
+      task->done->Run();
+      continue;
     }
     // —— 压缩（临界区外：慢事不进锁）——
     auto codec = CodecFactory::Create(task->level);

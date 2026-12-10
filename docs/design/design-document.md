@@ -224,12 +224,17 @@ compress_client 所在的 datanode 节点同时承载前台数据读写业务，
 
 | 关注点 | 设计 |
 |---|---|
-| 控制面不可用 | 客户端以缓存列表继续处理已识别任务，缓存过期后暂停新增任务，避免请求失效地址；master 恢复后由下次同步自动恢复。 |
+| 控制面不可用 | 客户端以缓存列表继续处理已识别任务（缓存无独立 TTL，失联期间无限期沿用）；仅当 master 成功应答且列表为空（实例全灭）时暂停新增任务；master 恢复后由下次同步自动恢复。 |
 | 状态恢复 | 若注册信息不持久化，进程重启后依赖各实例下一次心跳重新完成注册。 |
 | 判死准确性 | 超时阈值需显著大于心跳间隔，以容忍网络抖动与调度延迟；同时需注意存活但无响应的实例会被误判。 |
 | 负载视图时效性 | 客户端缓存导致其视图存在滞后，实际选点需配合运行时的拒绝与重试机制收敛。 |
 
 > 控制面不实现高可用：本项目为单实例运行，master 重启后依赖实例心跳自动重建注册表，分钟级不可用由客户端缓存与暂停新增任务消化。
+>
+> **控制面失联降级策略（PR#4 review C5 契约）**：可用性优先于视图即时性（与 HDFS 客户端缓存 block location 同理）。
+> ① 读路径不查 `ServerListCache`——直通块本地读取、压缩块本地解压，master 与 server 全灭均不影响已落盘块的读取；
+> ② 写路径区分「没答案」与「有答案」：GetWorkersInfo 超时/失败 = 没答案，不得清空缓存，沿用最后一次成功同步的列表继续投递（死节点由单次 RPC 超时 + 退避改投兜底）；成功应答（含空列表）= 权威答案，整体替换，空列表即实例全灭、暂停新增压缩任务；
+> ③ 恢复后由 server 心跳重注册 + client 下一轮周期同步自动收敛（三方联调 chaos 幕三验证）。
 
 ### 3.3 compress_server
 
@@ -460,9 +465,29 @@ RPC 层错误码沿用框架定义：
 
 ### 5.6 超时设置
 
-RPC 超时不得采用默认值。深压缩的耗时与数据量成正比，按压缩速度 1 MB/s 估算，100 MB 数据需约 100 秒，远超默认超时设置。超时需依据数据量与压缩级别动态设定，并计入排队等待时间；具体数值待联调环境实测标定。
+RPC 超时不得采用默认值。深压缩耗时与数据量成正比，超时需依据数据量与压缩级别动态设定，并计入排队等待时间。以下为 2026-12-08 联调实测标定（liblzma preset 6 + CRC64，与服务端 codec 同参数；测量脚本与数据形态见票 06 台账）：
 
-服务端排队侧另有超龄闸 `max_task_age_ms`（默认 10s ≈ 2× 深压单任务时长，与超时同源标定）：入队到出队超龄的任务不再执行，避免为早已超时的请求浪费 CPU（见 3.3.3、5.2）。
+| 数据形态 | 1MB | 4MB | 16MB | 64MB |
+|---|---|---|---|---|
+| 高可压（全 A） | 23.6 MB/s | 34.0 | 48.4 | 61.9 |
+| 混合（2MB 全A+3MB 随机配方） | 25.4 | 4.7 | 1.9 | 1.5 |
+| 不可压（纯随机，最坏） | 3.1 | 2.3 | 1.6 | **1.5** |
+
+渐近吞吐下限 ≈ **1.5 MB/s**（不可压数据、块越大越逼近）；浅压 LZ4 快 1–2 个数量级，不构成超时预算主导项。标定公式：
+
+```
+rpc_timeout_ms ≈ 排队余量(≈1s) + 块大小MB ÷ 1.5 MB/s × 1000
+```
+
+| 预期最大块 | 建议 RPC 超时 | 建议出队超龄闸 |
+|---|---|---|
+| ≤8MB | ≈7s | ≈15s |
+| ≤64MB | ≈45s | ≈90s |
+| ≤128MB | ≈90s | ≈180s |
+
+服务端排队侧超龄闸 `max_task_age_ms` 与超时同源标定，规则：**≈2× 超时上限 + 排队余量**（默认 10s 与 flat-3s 小快块体制自洽）：入队到出队超龄的任务不再执行，避免为早已超时的请求浪费 CPU（见 3.3.3、5.2）。
+
+> 实现状态：当前 client 侧 RPC 超时为 flat 3000ms 占位（client_core.cpp），未按块大小动态化——仅覆盖 ≤~5MB 难压块；size-aware 超时的实现落地见票 06 台账与后续跟踪项。
 
 ---
 
@@ -511,6 +536,11 @@ service MasterService {
     rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);   // 定义见 6.1.2
 }
 ```
+
+请求中的 `client_id` 为调用方稳定标识（datanode 身份），当前 master 侧不消费，属前向字段。装配契约：由宿主在 Create(Options) 时注入其节点身份（每 datanode 宿主唯一）；空值 = 宿主未装配的诚实 unknown，未来消费侧必须容忍空——.so 侧不读配置、不自动填 hostname/pid（临时值比空值更糟）。
+保留理由：client 以动态库形态嵌入 datanode 宿主、随宿主发布列车上线，协议字段先行携带的
+代价近零，而事后补字段需等待全量 client 升级；master 侧可观测性（按 client 的访问审计、
+异常调用方限流）落地时即可直接消费存量数据（票 02 CP2 决策）。
 
 > 选点说明：master 返回全量健康列表，client 随机自选；负载字段仅为策略演进保留。
 > 第5课反馈：原 MasterService 与 RegistryService 两个 service 各挂一个方法没有隔离收益，合并为单一 MasterService（桩/注册/限流路径只此一条）。
@@ -623,6 +653,8 @@ const char* Version() noexcept;       // 宿主启动时校验兼容性
 | Read | 透明读取：未压缩直接读；压缩文件按条目定位切片、解压后填充。缓冲不足时 `*out_len` 带回所需容量返回 `kBufSmall`，宿主扩容重调；语义对齐 POSIX `pread`，多线程可并发 |
 | Shutdown | 排空在途任务、join 全部库内线程、释放；幂等，返回后可析构 |
 
+> 实现形态以 [ADR-0005 实施回填](../adr/0005-client-interface-cpp.md) 为准：入口类 `compress::ClientCore`（无 Client 门面），装配为 `Assemble(Options, IBlockCatalog*) → Start()` 显式两步，`Read` 为 `std::string*` 出参。上方代码块保留定稿记录作历史。
+
 #### 6.2.2 错误码与取舍原则
 
 | 错误码 | 含义 | 宿主应对 |
@@ -631,7 +663,7 @@ const char* Version() noexcept;       // 宿主启动时校验兼容性
 | `kInvalidArg` | 参数非法 | 修调用方 |
 | `kWrongState` | 调用顺序错（未 Start 就 Read） | 修调用方 |
 | `kIo` | 本地文件系统错误 | 记日志/告警 |
-| `kBufSmall` | 缓冲不足，`*out_len` 已带回所需大小 | 扩容重调一次 |
+| `kBufSmall` | 缓冲不足，`*out_len` 已带回所需大小 | 扩容重调一次（as-built：宿主边界不可达，枚举保留、内部 ICodec 缝在用，见 ADR-0005 实施回填） |
 | `kBusy` | 解压通道饱和 | 稍后重试 |
 
 取舍原则：凡有明确内部重试策略且不改变读语义的失败（master 不可达、server 拒绝、退避重选、temp 残留清理），一律库内消化、不上抛。
@@ -640,7 +672,7 @@ const char* Version() noexcept;       // 宿主启动时校验兼容性
 
 1. **接口 `noexcept`**：库内异常在边界统一 catch 转 `CompressErr`——一个库内 bug 不应 terminate 宿主进程；
 2. **库内禁止 `DEFINE_*`（gflags）**：gflags 注册表是进程级全局且扁平无命名空间，库在 dlopen 时注册与宿主冲突即 abort，且库 flag 只能经宿主命令行传入，构成对宿主启动契约的隐式耦合。gflags 仅用于带 `main()` 的二进制（master / server / mock_datanode），库配置一律经 `Options` 注入；
-3. **内存所有权单向**：宿主侧内存只进不出——`Read` 的 buf 由宿主分配、库只写入；
+3. **内存所有权单向**（as-built 方向反转：库分配 `std::string` 出参 → 宿主接收，void* buf 的宿主侧失败模式整类消除；裁决见 ADR-0005 实施回填）：任何形态下宿主内存不被库持有；
 4. **零 dlopen 期静态初始化**：全部装配收进显式 `Create`。
 
 #### 6.2.4 内部测试缝
@@ -695,7 +727,7 @@ struct SliceEntry {
                                 // （业界通例：RocksDB BlockHandle{offset,size}、Parquet ColumnChunk.file_offset、
                                 //  ZIP central directory；无偏移索引的 LZ4/Zstd frame 只能顺序解压，是反面印证）
     uint32_t compressed_len;    // 压后长度：取数长度
-    uint32_t crc32;             // 切片原始字节的 CRC32：解压后比对，覆盖压缩/网络/解压全链路
+    uint32_t crc32;             // 切片原始字节的 CRC32C（Castagnoli，butil::crc32c 实算；PR#4 review S6 对齐命名）：解压后比对，覆盖压缩/网络/解压全链路
                                 // （gzip 式端到端校验；校验压后数据拦不住解压器 bug 的错误输出）
 };
 // 原始侧偏移不存、恒可推导：origin_offset = 条目序号 × slice_size（定长切片，
@@ -738,10 +770,15 @@ public:
     void Close() noexcept;                 // 关入口、排干存量（优雅关闭协议，见 3.1.4）
 };
 
-class CompressExecutor {     // 压缩工作线程主体
+class CompressExecutor {     // 压缩工作线程主体（issue 04 接线程）
 public:
     void Run();                          // 取任务 → 内存缓存列表 random 选点 → IRpcAdapter → temp+rename 回写
     void OnRpcFail();                    // 退避后重选（复用已读缓冲区，见 5.3）
+};
+
+class CompressPipeline {     // 单块压缩管线（票 03 新增：纯逻辑无线程，Executor 只留线程薄壳）
+public:
+    Result ProcessOne(const std::string& block_path) noexcept; // 读一次→选点→逐切片RPC→收益校验→temp+读回校验→原子替换
 };
 // 注：读取路径解压流程收进 ClientCore::Read 与 read_path 实现，命中块时经 BlockMetaView
 // 递增版本号（压缩中途被读的取消机制，见 3.1.4）；算法编解码统一走 codec，不设独立类。
@@ -813,7 +850,7 @@ public:
 
 | 维度 | 内容 |
 |---|---|
-| 上游依赖（本系统所依赖） | 存储集群：通过文件读写与列表遍历接口交互，不依赖特定发行版行为，仅依赖文件系统 atime（XFS/ext4 均支持）；RPC 框架 BRPC；压缩库 LZ4 / LZMA；构建工具 CMake。均经调研定版 |
+| 上游依赖（本系统所依赖） | 存储集群：通过文件读写与列表遍历接口交互，不依赖特定发行版行为。冷热判定输入 atime 由宿主账本供给（§3.1.3），client 不直接依赖文件系统 atime；mock（联调烟测）的 stat-atime 仅为测试简化，要求测试卷 relatime 及以上挂载（WSL2 默认满足）——noatime 下 mock 形态会静默失效；RPC 框架 BRPC；压缩库 LZ4 / LZMA；构建工具 CMake。均经调研定版 |
 | 下游被依赖（依赖本系统的） | 数据节点宿主进程：经由 C++ 动态库接口调用 compress_client（同语言集成，见 6.2），接口源码级稳定；版本标识供宿主校验（见 3.1.4） |
 | 环境兼容性 | 目标运行环境为 Linux 物理机；编译环境 WSL2 与生产环境同构（均为 Linux 用户态），不引入环境差异 |
 
