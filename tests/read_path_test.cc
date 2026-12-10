@@ -2,7 +2,7 @@
 // 16B 条目随机定位无前缀和（⑤）、命中即 Bump（m01768）。
 // 压缩块夹具走与 pipeline 写盘同源的路径（CodecFactory + SerializeHeader + 条目布局），
 // 直接消费格式契约本身；pipeline 产物与格式的一致性已由 compress_pipeline_test 钉死。
-#include "compress/read_path.h"
+#include "read_path.h"
 
 #include <gtest/gtest.h>
 
@@ -17,10 +17,10 @@
 #include <string>
 #include <vector>
 
-#include "compress/block_meta_view.h"
-#include "compress/codec.h"
-#include "compress/compressed_file_header.h"
-#include "compress/remote_file_accessor.h"
+#include "block_meta_view.h"
+#include "codec.h"
+#include "compressed_file_header.h"
+#include "remote_file_accessor.h"
 
 namespace {
 

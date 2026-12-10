@@ -5,7 +5,7 @@
 #include <array>
 #include <string>
 
-#include "compress/server_list_cache.h"
+#include "server_list_cache.h"
 
 using compress::ServerEndpoint;
 using compress::ServerListCache;

@@ -2,7 +2,7 @@
 // 同卷专用临时目录（默认 <目标目录>/.tmp/）mkstemp → 写入 → fsync → 原子 rename；
 // Open() 时 st_dev 比对保证 rename 不跨文件系统（跨卷 EXDEV fail-fast）；
 // 析构与失败路径自动清理，不留半成品。
-#include "compress/atomic_replacer.h"
+#include "atomic_replacer.h"
 
 #include <fcntl.h>
 #include <sys/stat.h>

@@ -16,14 +16,14 @@
 #include <string>
 #include <vector>
 
-#include "compress/block_meta_view.h"
-#include "compress/brpc_rpc_adapter.h"
-#include "compress/codec.h"
-#include "compress/compress_pipeline.h"
-#include "compress/compressed_file_header.h"
-#include "compress/remote_file_accessor.h"
-#include "compress/rpc_adapter.h"
-#include "compress/server_list_cache.h"
+#include "block_meta_view.h"
+#include "brpc_rpc_adapter.h"
+#include "codec.h"
+#include "compress_pipeline.h"
+#include "compressed_file_header.h"
+#include "remote_file_accessor.h"
+#include "rpc_adapter.h"
+#include "server_list_cache.h"
 #include "compress_service_impl.h"
 #include "fake_rpc_adapter.h"
 #include "worker_pool.h"

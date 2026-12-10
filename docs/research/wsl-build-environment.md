@@ -117,3 +117,8 @@ cmake --build gflags-build -j$(nproc) && cmake --install gflags-build
 
 验收口径：`readelf -d libcompress_client.so | grep -c gflags` = 0；
 `nm -D --undefined-only` 无 gflags 符号；动态导出总数 16（白名单）且第三方泄漏 0。
+
+票 14 追加验收（2026-12-10）：`include/compress/` 收敛为 5 个宿主契约头（18 个内部头下放 `src/`），
+`compress_client` 的 `BRPC::brpc` / `Threads::Threads` 降为 PRIVATE；独立宿主仅用
+`g++ -std=c++17 host.cc -Iinclude -Lbuild/src/client -lcompress_client` 编译链接运行通过，
+`nm -D --defined-only` 仍为 16，`ldd -r` 无 undefined，`ctest` 22/22 全绿。

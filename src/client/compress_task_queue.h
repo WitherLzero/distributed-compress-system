@@ -10,7 +10,7 @@
 #include <string>
 #include <unordered_set>
 
-#include "compress/codec.h"
+#include "codec.h"
 
 namespace compress {
 

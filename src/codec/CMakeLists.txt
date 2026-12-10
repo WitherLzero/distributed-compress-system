@@ -4,7 +4,7 @@ set_target_properties(LibLZMA::LibLZMA PROPERTIES IMPORTED_GLOBAL TRUE)  # 提�
 find_library(LZ4_LIBRARY NAMES lz4 REQUIRED)   # LZ4 无官方 config 包，定位系统库
 
 add_library(compress_codec STATIC codec.cc)
-target_include_directories(compress_codec PUBLIC ${CMAKE_SOURCE_DIR}/include)
+target_include_directories(compress_codec PUBLIC ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR})
 # 票 03：client 以共享库形态链入本静态库，需位置无关代码
 set_target_properties(compress_codec PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(compress_codec PUBLIC LibLZMA::LibLZMA ${LZ4_LIBRARY})

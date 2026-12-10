@@ -5,7 +5,7 @@
 #include <cstring>
 #include <vector>
 
-#include "compress/compressed_file_header.h"
+#include "compressed_file_header.h"
 
 namespace {
 

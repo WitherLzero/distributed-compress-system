@@ -8,8 +8,8 @@
 #include <string_view>
 #include <vector>
 
-#include "compress/codec.h"
-#include "compress/rpc_adapter.h"
+#include "codec.h"
+#include "rpc_adapter.h"
 #include "compress_service.pb.h"
 
 namespace compress {

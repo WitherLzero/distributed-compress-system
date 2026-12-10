@@ -1,5 +1,5 @@
 // 块级文件头读写实现（compressed_file_header.h）。
-#include "compress/compressed_file_header.h"
+#include "compressed_file_header.h"
 
 #include <cstring>
 

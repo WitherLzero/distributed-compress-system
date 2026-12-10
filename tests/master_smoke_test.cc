@@ -6,7 +6,7 @@
 #include <brpc/server.h>
 #include <gtest/gtest.h>
 
-#include "compress/options.h"
+#include "master_options.h"
 #include "master_runtime.h"
 
 namespace {
@@ -17,7 +17,7 @@ using namespace compress;
 class MasterFlowTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    Options opts;  // 默认：ttl=20s，扫描 2s
+    MasterOptions opts;  // 默认：ttl=20s，扫描 2s
     runtime_ = std::make_unique<MasterRuntime>(opts, [this] { return now_.load(); });
     ASSERT_GT(runtime_->Start(0), 0);  // 返回实际监听端口
     port_ = runtime_->listen_port();
@@ -49,7 +49,7 @@ TEST_F(MasterFlowTest, RegisterThenAppearsInWorkersInfo) {
   reg_stub.Heartbeat(&c1, &hb, &hb_resp, nullptr);
   ASSERT_FALSE(c1.Failed()) << c1.ErrorText();
   EXPECT_TRUE(hb_resp.accepted());
-  EXPECT_EQ(hb_resp.beat_interval_ms(), 5000);  // Options::heartbeat_interval_sec=5
+  EXPECT_EQ(hb_resp.beat_interval_ms(), 5000);  // MasterOptions::heartbeat_interval_sec=5
 
   system::MasterService_Stub master_stub(&channel_);
   brpc::Controller c2;
@@ -126,6 +126,19 @@ TEST_F(MasterFlowTest, EmptyRegistryReturnsEmptyList) {
   master_stub.GetWorkersInfo(&c, &q, &resp, nullptr);
   ASSERT_FALSE(c.Failed()) << c.ErrorText();
   EXPECT_EQ(resp.workers_size(), 0);
+}
+
+TEST(ValidateMasterOptionsTest, RejectsTtlNotAboveHeartbeat) {
+  MasterOptions ok;
+  EXPECT_EQ(ValidateMasterOptions(ok), CompressErr::kOk);
+  {
+    MasterOptions o; o.death_ttl_sec = o.heartbeat_interval_sec;
+    EXPECT_EQ(ValidateMasterOptions(o), CompressErr::kInvalidArg);
+  }
+  {
+    MasterOptions o; o.death_scan_interval_sec = 0;
+    EXPECT_EQ(ValidateMasterOptions(o), CompressErr::kInvalidArg);
+  }
 }
 
 }  // namespace

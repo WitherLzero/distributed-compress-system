@@ -83,7 +83,7 @@ const char* Version() noexcept;       // 宿主启动时校验兼容性
 ### 实现事实
 
 - 入口类为 `compress::ClientCore`（`include/compress/client_core.h`）；**无 `compress::client::Client` 门面**。设计文档曾规划门面转发层（§6.2.1 上方），按票 03 CP1 Challenge-2 同逻辑裁掉：零行为收益的翻译壳，不建。
-- 装配为显式两步 `Assemble(const Options&, IBlockCatalog*) → Start()`，替代 `static Create(opts, unique_ptr*)`。新增 `IBlockCatalog` 宿主契约（`include/compress/block_catalog.h`）：宿主经回调供给块元信息快照（`Snapshot()`，值语义返回），清单内存与 atime 真相归宿主账本——这是设计文档 §3.1.3「进程内存清单、不遍历文件系统」纪律的必答题，定稿时未回答，实现阶段补完（非随意加戏）。
+- 装配为显式两步 `Assemble(const ClientOptions&, IBlockCatalog*) → Start()`，替代 `static Create(opts, unique_ptr*)`。新增 `IBlockCatalog` 宿主契约（`include/compress/block_catalog.h`）：宿主经回调供给块元信息快照（`Snapshot()`，值语义返回），清单内存与 atime 真相归宿主账本——这是设计文档 §3.1.3「进程内存清单、不遍历文件系统」纪律的必答题，定稿时未回答，实现阶段补完（非随意加戏）。
 - `Read(data_id, offset, len, std::string* out)`：**string 出参**，替代 `void* buf + cap + out_len` 的 pread 形态。
 
 ### Read 形态裁决（review Challenge-2 二选一：维持 string 出参）
@@ -105,6 +105,12 @@ pread 形态缺席宿主边界 ≠ kBufSmall 死码。三层活用法：①ICode
 ### Version()
 
 定稿冻结的 `const char* Version() noexcept` 实现曾缺失，随符号可见性收口（review I1，同一 PR）回填：导出白名单 = ClientCore + IBlockCatalog + Version 一小组，详见 `src/client/CMakeLists.txt`。
+
+### 公开头面与依赖隔离（架构轮票 13/14）
+
+`include/compress/` 收敛为唯一宿主契约面 5 头：`client_core.h` / `client_export.h` / `error_code.h` / `block_catalog.h` / `client_options.h`。
+其余 18 个内部头全部下放 `src/` 对应模块（client 13、meta 2、codec/common/master/server 各 1）；`options.h` 降级为 `src/client/` 内部兼容垫片（仅 `using Options = ClientOptions;`，不伞入 server/master 头）。
+`compress_client` 的 `BRPC::brpc` 与 `Threads::Threads` 由 PUBLIC 降为 PRIVATE：宿主仅用 `-Iinclude -Lbuild/src/client -lcompress_client`（不传 brpc/gflags/protobuf 头路径或 `-pthread`）即可编译、链接并运行，导出符号仍 16 个、`ldd -r` 无未定义符号。
 
 ### 接口纪律达成核对
 

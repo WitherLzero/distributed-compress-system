@@ -1,4 +1,4 @@
-#include "compress/read_path.h"
+#include "read_path.h"
 
 #include <butil/crc32c.h>
 
@@ -6,10 +6,10 @@
 #include <cstring>
 #include <vector>
 
-#include "compress/block_meta_view.h"
-#include "compress/codec.h"
-#include "compress/compressed_file_header.h"
-#include "compress/remote_file_accessor.h"
+#include "block_meta_view.h"
+#include "codec.h"
+#include "compressed_file_header.h"
+#include "remote_file_accessor.h"
 
 namespace compress {
 

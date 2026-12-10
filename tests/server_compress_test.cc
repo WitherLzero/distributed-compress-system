@@ -14,7 +14,7 @@
 #include <thread>
 #include <vector>
 
-#include "compress/codec.h"
+#include "codec.h"
 #include "compress_service_impl.h"
 #include "worker_pool.h"
 

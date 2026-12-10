@@ -26,7 +26,7 @@
 
 #include "compress/block_catalog.h"
 #include "compress/client_core.h"
-#include "compress/options.h"
+#include "compress/client_options.h"
 
 namespace fs = std::filesystem;
 
@@ -113,7 +113,7 @@ int main(int argc, char** argv) {
   std::signal(SIGINT, OnStopSignal);
 
   DirectoryCatalog catalog(a.data_dir);
-  compress::Options opts;
+  compress::ClientOptions opts;
   opts.data_dir = a.data_dir;
   opts.temp_dir = a.temp_dir;
   opts.master_addr = a.master;

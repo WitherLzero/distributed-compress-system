@@ -1,6 +1,6 @@
 // AtomicReplacer 单测。验证契约：同卷专用临时目录（默认 <目标目录>/.tmp/）→
 // fsync+rename 原子替换；未 Commit 的析构/Abort 不留半成品；跨卷临时目录 Open 即拒绝。
-#include "compress/atomic_replacer.h"
+#include "atomic_replacer.h"
 
 #include <fcntl.h>
 #include <gtest/gtest.h>

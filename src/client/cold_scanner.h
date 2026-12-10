@@ -14,7 +14,7 @@
 #include <vector>
 
 #include "compress/block_catalog.h"
-#include "compress/options.h"
+#include "compress/client_options.h"
 
 namespace compress {
 
@@ -77,7 +77,7 @@ class ColdScanner {
 
   // 装配：deps 均不拥有；阈值/周期从 opts 值拷贝（Init 后改 opts 不影响本扫描器）
   void Init(IBlockCatalog* catalog, CompressTaskQueue* queue, RemoteFileAccessor* files,
-            const Options& opts);
+            const ClientOptions& opts);
   bool Start();  // false = 未 Init 或已启动
   void Stop();   // 幂等；cv 唤醒立即退出，join 收尾
 

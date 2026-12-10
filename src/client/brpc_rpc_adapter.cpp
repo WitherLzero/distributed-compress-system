@@ -1,4 +1,4 @@
-#include "compress/brpc_rpc_adapter.h"
+#include "brpc_rpc_adapter.h"
 
 #include <brpc/channel.h>
 #include <brpc/controller.h>

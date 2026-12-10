@@ -3,15 +3,16 @@
 
 #include <cstdlib>
 
-#include "compress/infra.h"
+#include "infra.h"
+#include "master_options.h"
 #include "master_runtime.h"
 
 // 默认值单源：引用 Options 字段，避免 DEFINE 与结构体双写漂移
 DEFINE_uint32(port, 8001, "master 监听端口");
-DEFINE_int32(heartbeat_interval_sec, compress::Options{}.heartbeat_interval_sec,
+DEFINE_int32(heartbeat_interval_sec, compress::MasterOptions{}.heartbeat_interval_sec,
              "server 心跳周期（响应 beat_interval_ms）");
-DEFINE_int32(death_ttl_sec, compress::Options{}.death_ttl_sec, "判死阈值 = 心跳间隔 × 4");
-DEFINE_int32(death_scan_interval_sec, compress::Options{}.death_scan_interval_sec,
+DEFINE_int32(death_ttl_sec, compress::MasterOptions{}.death_ttl_sec, "判死阈值 = 心跳间隔 × 4");
+DEFINE_int32(death_scan_interval_sec, compress::MasterOptions{}.death_scan_interval_sec,
              "判死扫描周期");
 
 int main(int argc, char* argv[]) {
@@ -20,10 +21,14 @@ int main(int argc, char* argv[]) {
   // 优雅退出语义失效——"先装门铃，再开门营业"
   compress::InstallShutdownHandlers();
 
-  compress::Options opts;
+  compress::MasterOptions opts;
   opts.heartbeat_interval_sec = FLAGS_heartbeat_interval_sec;
   opts.death_ttl_sec = FLAGS_death_ttl_sec;
   opts.death_scan_interval_sec = FLAGS_death_scan_interval_sec;
+  if (compress::ValidateMasterOptions(opts) != compress::CompressErr::kOk) {
+    LOG(ERROR) << "invalid master options";
+    return EXIT_FAILURE;
+  }
 
   compress::MasterRuntime rt(opts);
   LOG(INFO) << "compress_master starting: port=" << FLAGS_port

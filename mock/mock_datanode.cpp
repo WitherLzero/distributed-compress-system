@@ -3,7 +3,7 @@
 
 #include <cstdlib>
 
-#include "compress/infra.h"
+#include "infra.h"
 
 DEFINE_uint32(port, 8003, "mock_datanode 监听端口（联调期 ReadBlock 服务，设计文档 §6.1）");
 

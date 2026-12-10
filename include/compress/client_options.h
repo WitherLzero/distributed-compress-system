@@ -1,13 +1,15 @@
-// 库配置结构体：全部可配置项经 Options 值注入（§6.2.1）。
+// compress_client 角色配置（票 13 / PR#4 review Sp2+C4）：宿主经 Assemble 值注入。
 // 数值默认值均为占位，联调期标定（§5.6）；库内禁止 gflags（§6.2.3 边界纪律 2）。
 #pragma once
 
 #include <cstdint>
 #include <string>
 
+#include "compress/error_code.h"
+
 namespace compress {
 
-struct Options {
+struct ClientOptions {
   std::string data_dir;                        // 扫描根目录（块文件所在）
   std::string master_addr = "127.0.0.1:8001";  // master 地址
   // 冷数据扫描周期：默认 1 天（第 4 课反馈定稿）——触发阈值是天级（7/14 天），
@@ -38,21 +40,14 @@ struct Options {
   // 唯一性预期：每 datanode 宿主唯一（一宿主一 datanode 一 .so 实例）。
   std::string client_id;
 
-  // 判死参数（§3.2：阈值按心跳周期倍数设定，扫描周期远小于阈值）
-  int heartbeat_interval_sec = 5;  // server 心跳周期
-  int death_ttl_sec = 20;          // 判死阈值 = 心跳间隔 × 4，容忍偶发丢失与抖动
-  int death_scan_interval_sec = 2; // 判死扫描周期，1~2s 取上限
-
-  // server 执行模型（票 06 CP6 装配参数）：
-  // 内存预算 ≈ queue_capacity×payload + worker_count×(payload + out≈payload×1.125)
-  // 以 4MB 块计：32×4MB + 4×4.5MB ≈ 146MB；容量产生延迟而非拒绝，超发缓冲
-  int server_worker_count = 0;    // 压缩 worker 线程数；0 = 按硬件并发自动
-                                  // （std::thread::hardware_concurrency，下限 1）。
-                                  // 压缩为 CPU 密集，与核数对齐；联调/测试显式指定固定值
-  int server_queue_capacity = 32; // 有界排队缓冲；容量+线程=系统容量上限（§5.5 背压）
-  int max_task_age_ms = 10000;    // 出队超龄阈值（§5.5，第5课反馈 E9）：任务入队到出队
-                                  // 超龄直接 FAILED 不压（client 早已超时，压完也是浪费）。
-                                  // 默认 10s ≈ 2× LZMA 单任务时长；联调期标定（issue 06 / §5.6）
+  // —— client 容量与超时旋钮（票 13 暴露，原硬编码于 ClientCore::Impl）——
+  int rpc_timeout_ms = 3000;     // CallCompress 单次 RPC 超时（§7.2 缺省 3s）；
+                                 // 票 08 将在此基础上引入按块大小缩放（系数见票 08）
+  int worker_count = 1;          // 压缩 worker 线程数（默认 1：HDD 节点随机 IO 预算，§7.3）
+  int queue_capacity = 8;        // 扫描→压缩候选有界队列容量；满时拒绝，下轮重扫（§7.4）
 };
+
+// 装配期校验（§6.2.1）：非法返回 kInvalidArg；合法返回 kOk。
+CompressErr ValidateClientOptions(const ClientOptions& opts) noexcept;
 
 }  // namespace compress
