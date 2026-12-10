@@ -152,7 +152,9 @@ void ClientCore::Shutdown() noexcept {
 
 CompressErr ClientCore::Read(const std::string& data_id, std::uint64_t offset,
                              std::uint64_t len, std::string* out) noexcept {
-  if (impl_ == nullptr || !impl_->assembled) {
+  // PR#4 review S7：服务中操作要求 Running 态——当前 mock 读虽全本地（不依赖三线程），
+  // 契约须对真实集成（远程读依赖 server 列表同步）保持稳定，拒绝 Assembled 半可用态。
+  if (impl_ == nullptr || !impl_->assembled || !impl_->started) {
     return CompressErr::kWrongState;
   }
   // 当前 data_id 即块文件路径（票 05 决策①）；宿主块 ID → 路径的映射归属未定，

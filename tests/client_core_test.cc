@@ -48,6 +48,31 @@ TEST_F(ClientCoreTest, ReadBeforeAssembleIsWrongState) {
   EXPECT_EQ(core.Read("/any/block.blk", 0, 10, &out), CompressErr::kWrongState);
 }
 
+// PR#4 review S7：Read 是服务中操作——Assembled 未 Start、Running 可读、Shutdown 后拒绝
+TEST_F(ClientCoreTest, ReadRequiresRunningState) {
+  const auto blk = dir_ / "warm.blk";
+  const std::string payload(128, 'x');
+  std::ofstream(blk, std::ios::binary) << payload;
+
+  Options opts;
+  opts.data_dir = dir_.string();
+  opts.master_addr = "127.0.0.1:1";  // 空缓存不影响本地直通读
+  ClientCore core;
+  ASSERT_EQ(core.Assemble(opts, &catalog_), CompressErr::kOk);
+
+  std::string out;
+  EXPECT_EQ(core.Read(blk.string(), 0, 64, &out), CompressErr::kWrongState);  // 未 Start
+  EXPECT_TRUE(out.empty());
+
+  ASSERT_EQ(core.Start(), CompressErr::kOk);
+  ASSERT_EQ(core.Read(blk.string(), 0, 64, &out), CompressErr::kOk);
+  EXPECT_EQ(out, payload.substr(0, 64));
+
+  core.Shutdown();
+  out.clear();
+  EXPECT_EQ(core.Read(blk.string(), 0, 64, &out), CompressErr::kWrongState);  // Shutdown 后
+}
+
 TEST_F(ClientCoreTest, AssembleEmptyDataDirIsInvalidArg) {
   ClientCore core;
   EXPECT_EQ(core.Assemble(Options{}, &catalog_), CompressErr::kInvalidArg);

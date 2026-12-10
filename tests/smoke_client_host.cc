@@ -4,8 +4,9 @@
 // 这正是 ADR-0001 的边界：client 内部无任何代码知道宿主是真是假。
 //
 // 两阶段：
-//   run    Assemble→Start→跑 run_sec（扫描/同步/压缩线程全真跑）→Shutdown
-//   verify （给了 --verify-dir 时）对 data-dir 每块经 ClientCore::Read 全量读回，
+//   run    Assemble→Start→跑 run_sec（扫描/同步/压缩线程全真跑）
+//   verify （给了 --verify-dir 时）在 Running 态对 data-dir 每块经 ClientCore::Read 全量读回，
+//          读回完成后 Shutdown（review S7：Read 要求 Running 态；并发换文件由原子改名兜底），
 //          与原始副本逐字节比对——压缩正确性的终极判据（读取解压 == 原始数据）
 // 每行输出 fflush 即时可见，脚本 grep 断言：
 //   HOST start / HOST done / VERIFY ok <name> size=N / VERIFY FAIL <name> / HOST verify fails=N
@@ -137,11 +138,12 @@ int main(int argc, char** argv) {
   for (int t = 0; t < a.run_sec * 10 && g_stop == 0; ++t) {
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
   }
-  core.Shutdown();
-  std::printf("HOST done\n");
-  std::fflush(stdout);
-
-  if (a.verify_dir.empty()) return 0;
+  if (a.verify_dir.empty()) {
+    core.Shutdown();
+    std::printf("HOST done\n");
+    std::fflush(stdout);
+    return 0;
+  }
 
   int fails = 0;
   std::error_code ec;
@@ -164,6 +166,8 @@ int main(int argc, char** argv) {
     std::fflush(stdout);
   }
   std::printf("HOST verify fails=%d\n", fails);
+  core.Shutdown();  // Running 态读回校验完毕后再停机
+  std::printf("HOST done\n");
   std::fflush(stdout);
   return fails == 0 ? 0 : 1;
 }
